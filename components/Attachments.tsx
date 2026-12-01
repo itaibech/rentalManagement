@@ -4,7 +4,7 @@ import { ActionIcon, Alert, Anchor, Button, FileButton, Group, Modal, Stack, Tex
 import { shortDate } from '@/components/EntityPage';
 import { supabase, type Row } from '@/lib/supabase';
 
-type Link = 'contract_id' | 'rent_payment_id' | 'expense_id';
+type Link = 'contract_id' | 'rent_payment_id' | 'expense_id' | 'transfer_id';
 
 /** Ctrl/⌘+V anywhere on the page uploads pasted screenshots or copied files. Text pastes into inputs are left alone. */
 export function usePasteFiles(upload: (files: File[]) => void) {

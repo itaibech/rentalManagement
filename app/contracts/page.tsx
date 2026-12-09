@@ -59,7 +59,7 @@ function Actions({ c, l, reload, onError, latest }: { c: Row; l: Lookups; reload
             <Button color="red" loading={busy === 'remove'} onClick={remove}>כן, למחוק</Button></Group>
         </Stack>
       </Modal>
-      <AttachmentsButton link="contract_id" id={c.id} apartmentId={Number(c.apartment_id)} label="חוזה חתום" />
+      <AttachmentsButton link="contract_id" id={c.id} apartmentId={Number(c.apartment_id)} label="חוזה חתום" onUploaded={reload} />
     </Group>
   );
 }

@@ -38,15 +38,15 @@ export async function uploadFiles(files: File[], links: Record<string, number | 
 export const PASTE_HINT = 'אפשר גם להדביק (Ctrl+V / ⌘+V) צילום מסך או קובץ שהועתק.';
 
 /** Files attached to one row (signed contract, check photo, receipt). Private bucket, short-lived links. */
-export function AttachmentsButton({ link, id, apartmentId, label = 'קבצים' }: { link: Link; id: number; apartmentId?: number | null; label?: string }) {
+export function AttachmentsButton({ link, id, apartmentId, label = 'קבצים', onUploaded }: { link: Link; id: number; apartmentId?: number | null; label?: string; onUploaded?: () => void }) {
   const [open, setOpen] = useState(false);
   return <>
     <Button size="compact-sm" variant="subtle" onClick={() => setOpen(true)}>{label}</Button>
-    {open && <Modal opened onClose={() => setOpen(false)} title={label}><AttachmentList link={link} id={id} apartmentId={apartmentId} /></Modal>}
+    {open && <Modal opened onClose={() => setOpen(false)} title={label}><AttachmentList link={link} id={id} apartmentId={apartmentId} onUploaded={onUploaded} /></Modal>}
   </>;
 }
 
-function AttachmentList({ link, id, apartmentId }: { link: Link; id: number; apartmentId?: number | null }) {
+function AttachmentList({ link, id, apartmentId, onUploaded }: { link: Link; id: number; apartmentId?: number | null; onUploaded?: () => void }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -57,9 +57,11 @@ function AttachmentList({ link, id, apartmentId }: { link: Link; id: number; apa
   const upload = useCallback(async (files: File[]) => {
     if (!files.length) return;
     setBusy(true);
-    setError(await uploadFiles(files, { [link]: id, apartment_id: apartmentId ?? null }));
-    setBusy(false); reload();
-  }, [link, id, apartmentId, reload]);
+    const err = await uploadFiles(files, { [link]: id, apartment_id: apartmentId ?? null });
+    // A signed copy of a draft contract means it was signed: updates the apartment's rent and end date.
+    if (!err && link === 'contract_id') await supabase.from('contracts').update({ status: 'נחתם' }).eq('id', id).eq('status', 'טיוטה');
+    setError(err); setBusy(false); reload(); if (!err) onUploaded?.();
+  }, [link, id, apartmentId, reload, onUploaded]);
   usePasteFiles(upload);
   const open = async (path: string) => {
     const { data } = await supabase.storage.from('rental').createSignedUrl(path, 60);

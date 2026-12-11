@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Anchor, Badge, Box, Button, Card, Group, Modal, MultiSelect, NumberInput, Select, SimpleGrid, Skeleton, Stack, Text, TextInput, Title } from '@mantine/core';
+import { Alert, Anchor, Badge, Box, Button, Card, Group, Menu, Modal, MultiSelect, NumberInput, Select, SimpleGrid, Skeleton, Stack, Text, TextInput, Title } from '@mantine/core';
 import { shortDate, useLookups } from '@/components/EntityPage';
 import { AttachmentsButton } from '@/components/Attachments';
 import { recordMonth, TransferDialog } from '@/components/MonthSummary';
@@ -13,7 +13,7 @@ const day = (offset: number) => new Date(Date.now() + offset * 864e5).toISOStrin
 const addMonth = (m: string) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo, 1)).toISOString().slice(0, 7); };
 const monthStart = () => new Date().toISOString().slice(0, 7) + '-01';
 
-interface Data { bal: Map<number, number>; tasks: Row[]; rentThisMonth: number; openExpenses: number; due: string; done: Row[]; open: number; nextMonth: string }
+interface Data { bal: Map<number, number>; tasks: Row[]; rentThisMonth: number; openExpenses: number; due: string; done: Row[]; open: number; nextMonth: string; drafts: Row[] }
 
 function useDashboard(members: Row[]) {
   const [data, setData] = useState<Data | null>(null);
@@ -23,6 +23,7 @@ function useDashboard(members: Row[]) {
       supabase.from('tasks').select('*').eq('done', false).lte('due_date', day(60)).order('due_date'),
       supabase.from('rent_payments').select('amount').eq('month', monthStart())]);
     const last = await supabase.from('rent_payments').select('month').order('month', { ascending: false }).limit(1);
+    const drafts = await supabase.from('contracts').select('id, apartment_id, end_date').eq('status', 'טיוטה');
     setData({
       bal: balances(members as unknown as Member[], e.data ?? [], r.data ?? [], t.data ?? []),
       tasks: (k.data ?? []) as Row[],
@@ -30,6 +31,7 @@ function useDashboard(members: Row[]) {
       openExpenses: (e.data ?? []).reduce((s, x) => s + Number(x.amount), 0),
       // Latest open rent month decides the deadline (November rent → 10 December).
       due: transferDue(String((r.data ?? []).map((x) => x.month).sort().pop() ?? monthStart()).slice(0, 7)),
+      drafts: (drafts.data ?? []) as Row[],
       open: (e.data ?? []).length + (r.data ?? []).length + (t.data ?? []).length,
       nextMonth: last.data?.[0] ? addMonth(String(last.data[0].month).slice(0, 7)) : monthStart().slice(0, 7),
       done: ((t.data ?? []) as Row[]).sort((a, b) => String(b.date).localeCompare(String(a.date))),
@@ -65,7 +67,7 @@ export default function Dashboard() {
           <Anchor component={Link} href="/expenses/" size="sm">לכל ההוצאות</Anchor>
         </Card>
       </SimpleGrid>
-      <Upcoming tasks={data.tasks} ending={ending} />
+      <Upcoming tasks={data.tasks} ending={ending} drafts={data.drafts} onDone={load} />
     </Stack>
   );
 }
@@ -195,16 +197,45 @@ function SpecialPayment({ members, onDone }: { members: Row[]; onDone: () => voi
   </>;
 }
 
-function Upcoming({ tasks, ending }: { tasks: Row[]; ending: Row[] }) {
+// Snooze / hide is per browser (localStorage). ponytail: move to a DB column if partners need to share it.
+const SNOOZE = 'rental.snooze';
+const snoozed = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem(SNOOZE) ?? '{}'); } catch { return {}; } };
+const snooze = (key: string, until: string) => localStorage.setItem(SNOOZE, JSON.stringify({ ...snoozed(), [key]: until }));
+
+function ReminderMenu({ actions }: { actions: { label: string; run: () => void | Promise<unknown> }[] }) {
+  return (
+    <Menu position="bottom-end">
+      <Menu.Target><Button size="compact-xs" variant="subtle" color="gray" aria-label="אפשרויות לתזכורת">סגירה ▾</Button></Menu.Target>
+      <Menu.Dropdown>{actions.map((x) => <Menu.Item key={x.label} onClick={() => x.run()}>{x.label}</Menu.Item>)}</Menu.Dropdown>
+    </Menu>
+  );
+}
+
+function Upcoming({ tasks, ending, drafts, onDone }: { tasks: Row[]; ending: Row[]; drafts: Row[]; onDone: () => void }) {
   const today = day(0);
+  const [, rerender] = useState(0);
+  const hidden = snoozed(), visible = (key: string) => !hidden[key] || hidden[key] <= today;
+  const later = (key: string) => [
+    { label: 'להזכיר בעוד שבוע', run: () => { snooze(key, day(7)); rerender((n) => n + 1); } },
+    { label: 'להזכיר בעוד חודש', run: () => { snooze(key, day(30)); rerender((n) => n + 1); } },
+  ];
+  const signed = (a: Row) => async () => {
+    const draft = drafts.find((d) => d.apartment_id === a.id && String(d.end_date) > String(a.contract_end));
+    if (draft) await supabase.from('contracts').update({ status: 'נחתם' }).eq('id', draft.id);
+    snooze(`a${a.id}:${a.contract_end}`, '9999-12-31'); // the old end date; a new end date reminds again when due
+    onDone();
+  };
+  const contracts = ending.filter((a) => visible(`a${a.id}:${a.contract_end}`)), due = tasks.filter((t) => visible(`t${t.id}`));
   return (
     <Card>
       <Group justify="space-between" mb="sm"><Title order={4}>בקרוב</Title><Anchor component={Link} href="/tasks/" size="sm">כל התזכורות</Anchor></Group>
       <Stack gap="xs">
-        {ending.map((a) => <Group key={`a${a.id}`} gap="xs"><Badge color={String(a.contract_end) < today ? 'red' : 'orange'} variant="light">חוזה</Badge>
-          <Text size="sm">{String(a.name)}: החוזה {String(a.contract_end) < today ? 'הסתיים' : 'מסתיים'} ב-{shortDate(a.contract_end)}</Text></Group>)}
-        {tasks.map((t) => <Group key={t.id} gap="xs"><Badge color={String(t.due_date) < today ? 'red' : 'sea'} variant="light">{shortDate(t.due_date)}</Badge><Text size="sm">{String(t.title)}</Text></Group>)}
-        {tasks.length + ending.length === 0 && <Text c="dimmed" size="sm">אין חוזים או תזכורות ב-60 הימים הקרובים.</Text>}
+        {contracts.map((a) => <Group key={`a${a.id}`} gap="xs" justify="space-between" wrap="nowrap"><Group gap="xs"><Badge color={String(a.contract_end) < today ? 'red' : 'orange'} variant="light">חוזה</Badge>
+          <Text size="sm">{String(a.name)}: החוזה {String(a.contract_end) < today ? 'הסתיים' : 'מסתיים'} ב-{shortDate(a.contract_end)}</Text></Group>
+          <ReminderMenu actions={[{ label: 'החוזה נחתם', run: signed(a) }, ...later(`a${a.id}:${a.contract_end}`)]} /></Group>)}
+        {due.map((t) => <Group key={t.id} gap="xs" justify="space-between" wrap="nowrap"><Group gap="xs"><Badge color={String(t.due_date) < today ? 'red' : 'sea'} variant="light">{shortDate(t.due_date)}</Badge><Text size="sm">{String(t.title)}</Text></Group>
+          <ReminderMenu actions={[{ label: 'בוצע', run: async () => { await supabase.from('tasks').update({ done: true }).eq('id', t.id); onDone(); } }, ...later(`t${t.id}`)]} /></Group>)}
+        {contracts.length + due.length === 0 && <Text c="dimmed" size="sm">אין חוזים או תזכורות ב-60 הימים הקרובים.</Text>}
       </Stack>
     </Card>
   );

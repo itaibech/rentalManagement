@@ -2,9 +2,8 @@
 import { useState } from 'react';
 import { Button, Text, TextInput } from '@mantine/core';
 import { EntityPage, useLookups } from '@/components/EntityPage';
-import { MonthSummary } from '@/components/MonthSummary';
+import { MonthSummary, recordMonth } from '@/components/MonthSummary';
 import { AttachmentsButton } from '@/components/Attachments';
-import { supabase } from '@/lib/supabase';
 
 // One row per apartment per month: who the check was deposited to.
 export default function Income() {
@@ -16,11 +15,9 @@ export default function Income() {
   const bump = () => setVersion((v) => v + 1);
   const generate = async (reload: () => void) => {
     setBusy(true);
-    const { data } = await supabase.from('apartments').select('id, rent, deposit_member_id').gt('rent', 0).not('deposit_member_id', 'is', null);
-    const rows = (data ?? []).map((a) => ({ month: `${month}-01`, apartment_id: a.id, amount: a.rent, deposited_to: a.deposit_member_id }));
-    const { error } = await supabase.from('rent_payments').upsert(rows, { onConflict: 'month,apartment_id', ignoreDuplicates: true });
+    const error = await recordMonth(month);
     setBusy(false);
-    setMsg(error ? `הרישום נכשל: ${error.message}` : `נרשם שכר דירה ל-${month} לכל הדירות (דירות שכבר נרשמו לא שונו).`);
+    setMsg(error ? `הרישום נכשל: ${error}` : `נרשם שכר דירה ל-${month} לכל הדירות (דירות שכבר נרשמו לא שונו).`);
     reload(); bump();
   };
   return (

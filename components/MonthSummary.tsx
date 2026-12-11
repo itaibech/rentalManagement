@@ -21,6 +21,14 @@ function useMonth(month: string, version: number) {
   return { data, load };
 }
 
+/** Record month (YYYY-MM) rent for every apartment at its current rent and depositor. Existing rows are left alone. */
+export async function recordMonth(month: string): Promise<string> {
+  const { data } = await supabase.from('apartments').select('id, rent, deposit_member_id').gt('rent', 0).not('deposit_member_id', 'is', null);
+  const rows = (data ?? []).map((a) => ({ month: `${month}-01`, apartment_id: a.id, amount: a.rent, deposited_to: a.deposit_member_id }));
+  const { error } = await supabase.from('rent_payments').upsert(rows, { onConflict: 'month,apartment_id', ignoreDuplicates: true });
+  return error?.message ?? '';
+}
+
 const sum = (rows: { amount: number }[]) => rows.reduce((s, x) => s + Number(x.amount), 0);
 const num = { style: { fontVariantNumeric: 'tabular-nums' as const }, ta: 'end' as const };
 

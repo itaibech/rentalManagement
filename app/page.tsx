@@ -4,14 +4,16 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActionIcon, Alert, Anchor, Badge, Box, Button, Card, FileButton, Group, Modal, MultiSelect, NumberInput, Select, SimpleGrid, Skeleton, Stack, Text, TextInput, Title } from '@mantine/core';
 import { shortDate, useLookups } from '@/components/EntityPage';
 import { AttachmentsButton, PASTE_HINT, uploadFiles, usePasteFiles } from '@/components/Attachments';
+import { recordMonth } from '@/components/MonthSummary';
 import { balances, settle, transferDue, type Member, type Settlement } from '@/lib/balance';
 import { heDate } from '@/lib/contracts';
 import { ils, supabase, type Row } from '@/lib/supabase';
 
 const day = (offset: number) => new Date(Date.now() + offset * 864e5).toISOString().slice(0, 10);
+const addMonth = (m: string) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo, 1)).toISOString().slice(0, 7); };
 const monthStart = () => new Date().toISOString().slice(0, 7) + '-01';
 
-interface Data { bal: Map<number, number>; tasks: Row[]; rentThisMonth: number; openExpenses: number; due: string; done: Row[] }
+interface Data { bal: Map<number, number>; tasks: Row[]; rentThisMonth: number; openExpenses: number; due: string; done: Row[]; open: number; nextMonth: string }
 
 function useDashboard(members: Row[]) {
   const [data, setData] = useState<Data | null>(null);
@@ -20,6 +22,7 @@ function useDashboard(members: Row[]) {
     const [e, r, t, k, m] = await Promise.all([open('expenses'), open('rent_payments'), open('transfers'),
       supabase.from('tasks').select('*').eq('done', false).lte('due_date', day(60)).order('due_date'),
       supabase.from('rent_payments').select('amount').eq('month', monthStart())]);
+    const last = await supabase.from('rent_payments').select('month').order('month', { ascending: false }).limit(1);
     setData({
       bal: balances(members as unknown as Member[], e.data ?? [], r.data ?? [], t.data ?? []),
       tasks: (k.data ?? []) as Row[],
@@ -27,6 +30,8 @@ function useDashboard(members: Row[]) {
       openExpenses: (e.data ?? []).reduce((s, x) => s + Number(x.amount), 0),
       // Latest open rent month decides the deadline (November rent → 10 December).
       due: transferDue(String((r.data ?? []).map((x) => x.month).sort().pop() ?? monthStart()).slice(0, 7)),
+      open: (e.data ?? []).length + (r.data ?? []).length + (t.data ?? []).length,
+      nextMonth: last.data?.[0] ? addMonth(String(last.data[0].month).slice(0, 7)) : monthStart().slice(0, 7),
       done: ((t.data ?? []) as Row[]).sort((a, b) => String(b.date).localeCompare(String(a.date))),
     });
   }, [members]);
@@ -45,7 +50,7 @@ export default function Dashboard() {
     <Stack gap="lg">
       <Title order={2}>מי חייב למי</Title>
       <BalanceBoard members={members} bal={data.bal} />
-      <Settlements list={settle(data.bal)} due={data.due} name={name} onDone={load} />
+      {data.open ? <Settlements list={settle(data.bal)} due={data.due} name={name} onDone={load} /> : <NextMonth month={data.nextMonth} onDone={load} />}
       <SpecialPayment members={members} onDone={load} />
       <DoneTransfers rows={data.done} name={name} />
       <SimpleGrid cols={{ base: 1, sm: 2 }}>
@@ -161,6 +166,25 @@ function TransferDialog({ s, name, onClose }: { s: Settlement; name: (id: number
         <Button type="submit" loading={busy}>{partial ? 'שמירת תשלום חלקי' : 'שמירת ההעברה'}</Button>
       </Stack></form>
     </Modal>
+  );
+}
+
+// Period closed: start the next month (record its rent; transfers then appear with their due date).
+function NextMonth({ month, onDone }: { month: string; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const label = new Date(`${month}-01`).toLocaleDateString('he-IL', { month: 'long', year: 'numeric' });
+  const start = async () => { setBusy(true); const e = await recordMonth(month); setBusy(false); if (e) setError(`הרישום נכשל: ${e}`); else onDone(); };
+  return (
+    <Card>
+      <Stack gap="xs">
+        <Title order={4}>התקופה הקודמת נסגרה</Title>
+        <Text size="sm">החודש הבא: {label}. רישום שכר הדירה של כל הדירות (לפי השכר ומי שמפקיד כרגע) יחשב מי מעביר למי, עם מועד העברה עד {heDate(transferDue(month))}.</Text>
+        <Text size="sm" c="dimmed">צ׳ק שהופקד אצל מישהו אחר אפשר לתקן אחר כך בדף שכר דירה חודשי.</Text>
+        {error && <Alert color="red">{error}</Alert>}
+        <Button onClick={start} loading={busy} style={{ alignSelf: 'start' }}>רישום שכר הדירה של {label}</Button>
+      </Stack>
+    </Card>
   );
 }
 

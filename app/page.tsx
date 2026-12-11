@@ -1,10 +1,10 @@
 'use client';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { ActionIcon, Alert, Anchor, Badge, Box, Button, Card, FileButton, Group, Modal, MultiSelect, NumberInput, Select, SimpleGrid, Skeleton, Stack, Text, TextInput, Title } from '@mantine/core';
+import { Alert, Anchor, Badge, Box, Button, Card, Group, Modal, MultiSelect, NumberInput, Select, SimpleGrid, Skeleton, Stack, Text, TextInput, Title } from '@mantine/core';
 import { shortDate, useLookups } from '@/components/EntityPage';
-import { AttachmentsButton, PASTE_HINT, uploadFiles, usePasteFiles } from '@/components/Attachments';
-import { recordMonth } from '@/components/MonthSummary';
+import { AttachmentsButton } from '@/components/Attachments';
+import { recordMonth, TransferDialog } from '@/components/MonthSummary';
 import { balances, settle, transferDue, type Member, type Settlement } from '@/lib/balance';
 import { heDate } from '@/lib/contracts';
 import { ils, supabase, type Row } from '@/lib/supabase';
@@ -125,47 +125,6 @@ function Settlements({ list, due, name, onDone }: { list: Settlement[]; due: str
       </Stack>
       {open && <TransferDialog s={open} name={name} onClose={(saved) => { setOpen(null); if (saved) onDone(); }} />}
     </Card>
-  );
-}
-
-// Record one transfer: actual amount (partial allowed), date, method, note and receipt screenshots.
-function TransferDialog({ s, name, onClose }: { s: Settlement; name: (id: number) => string; onClose: (saved: boolean) => void }) {
-  const [f, setF] = useState({ amount: s.amount as number | '', date: day(0), method: 'העברה בנקאית', note: '' });
-  const [files, setFiles] = useState<File[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const add = useCallback((more: File[]) => setFiles((x) => [...x, ...more]), []);
-  usePasteFiles(add);
-  const amount = Number(f.amount) || 0, partial = amount > 0 && amount < s.amount;
-  const save = async () => {
-    if (amount <= 0) return setError('חסר למילוי: סכום');
-    setBusy(true);
-    const { data, error: e } = await supabase.from('transfers').insert({ from_member: s.from, to_member: s.to, amount, date: f.date, method: f.method,
-      note: [partial && 'תשלום חלקי', f.note].filter(Boolean).join(' · ') || null }).select('id').single();
-    const err = e?.message ?? (files.length && data ? await uploadFiles(files, { transfer_id: data.id }) : '');
-    setBusy(false);
-    if (err) return setError(e ? `השמירה נכשלה: ${err}` : `ההעברה נשמרה, אבל ${err}`);
-    onClose(true);
-  };
-  return (
-    <Modal opened onClose={() => onClose(false)} title={<Text fw={600}>{name(s.from)} מעביר/ה ל{name(s.to)}</Text>}>
-      <form onSubmit={(e) => { e.preventDefault(); save(); }}><Stack>
-        <NumberInput label="סכום שהועבר" description={`מתוך ${ils(s.amount)}. סכום נמוך יותר נשמר כתשלום חלקי`} required prefix="₪ " thousandSeparator decimalScale={2} min={0} max={s.amount} inputMode="decimal"
-          value={f.amount} onChange={(v) => setF({ ...f, amount: v === '' ? '' : Number(v) })} />
-        <TextInput type="date" label="תאריך ההעברה בפועל" value={f.date} onChange={(e) => setF({ ...f, date: e.currentTarget.value || day(0) })} />
-        <Select label="אמצעי" data={['העברה בנקאית', 'ביט', 'פייבוקס', 'מזומן', 'קיזוז']} value={f.method} onChange={(v) => setF({ ...f, method: v ?? 'העברה בנקאית' })} allowDeselect={false} />
-        <TextInput label="הערה" value={f.note} onChange={(e) => setF({ ...f, note: e.currentTarget.value })} />
-        <Stack gap={4}>
-          <Text size="sm" fw={500}>אסמכתא (צילום מסך או קובץ)</Text>
-          {files.map((x, i) => <Group key={i} justify="space-between" wrap="nowrap"><Text size="sm" style={{ overflowWrap: 'anywhere' }}>{x.name}</Text>
-            <ActionIcon variant="subtle" color="red" aria-label={`הסרת ${x.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}>✕</ActionIcon></Group>)}
-          <FileButton multiple onChange={add} accept="image/*,application/pdf">{(p) => <Button {...p} variant="light" size="xs" style={{ alignSelf: 'start' }}>בחירת קבצים</Button>}</FileButton>
-          <Text size="xs" c="dimmed">{PASTE_HINT}</Text>
-        </Stack>
-        {error && <Alert color="red">{error}</Alert>}
-        <Button type="submit" loading={busy}>{partial ? 'שמירת תשלום חלקי' : 'שמירת ההעברה'}</Button>
-      </Stack></form>
-    </Modal>
   );
 }
 

@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Card, Group, Stack, Table, Text, Title } from '@mantine/core';
+import { ActionIcon, Alert, Button, Card, FileButton, Group, Modal, NumberInput, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core';
+import { PASTE_HINT, uploadFiles, usePasteFiles } from '@/components/Attachments';
 import { useMediaQuery } from '@mantine/hooks';
 import { balances, settle, type Expense, type Member, type Rent, type Settlement, type Transfer } from '@/lib/balance';
 import { ils, supabase, type Row } from '@/lib/supabase';
@@ -27,6 +28,49 @@ export async function recordMonth(month: string): Promise<string> {
   const rows = (data ?? []).map((a) => ({ month: `${month}-01`, apartment_id: a.id, amount: a.rent, deposited_to: a.deposit_member_id }));
   const { error } = await supabase.from('rent_payments').upsert(rows, { onConflict: 'month,apartment_id', ignoreDuplicates: true });
   return error?.message ?? '';
+}
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+// Record one transfer: actual amount (partial allowed), date, method, note and receipt screenshots.
+export function TransferDialog({ s, name, onClose }: { s: Settlement; name: (id: number) => string; onClose: (saved: boolean) => void }) {
+  const [f, setF] = useState({ amount: s.amount as number | '', date: today(), method: 'העברה בנקאית', note: '' });
+  const [files, setFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const add = useCallback((more: File[]) => setFiles((x) => [...x, ...more]), []);
+  usePasteFiles(add);
+  const amount = Number(f.amount) || 0, partial = amount > 0 && amount < s.amount;
+  const save = async () => {
+    if (amount <= 0) return setError('חסר למילוי: סכום');
+    setBusy(true);
+    const { data, error: e } = await supabase.from('transfers').insert({ from_member: s.from, to_member: s.to, amount, date: f.date, method: f.method,
+      note: [partial && 'תשלום חלקי', f.note].filter(Boolean).join(' · ') || null }).select('id').single();
+    const err = e?.message ?? (files.length && data ? await uploadFiles(files, { transfer_id: data.id }) : '');
+    setBusy(false);
+    if (err) return setError(e ? `השמירה נכשלה: ${err}` : `ההעברה נשמרה, אבל ${err}`);
+    onClose(true);
+  };
+  return (
+    <Modal opened onClose={() => onClose(false)} title={<Text fw={600}>{name(s.from)} מעביר/ה ל{name(s.to)}</Text>}>
+      <form onSubmit={(e) => { e.preventDefault(); save(); }}><Stack>
+        <NumberInput label="סכום שהועבר" description={`מתוך ${ils(s.amount)}. סכום נמוך יותר נשמר כתשלום חלקי`} required prefix="₪ " thousandSeparator decimalScale={2} min={0} max={s.amount} inputMode="decimal"
+          value={f.amount} onChange={(v) => setF({ ...f, amount: v === '' ? '' : Number(v) })} />
+        <TextInput type="date" label="תאריך ההעברה בפועל" value={f.date} onChange={(e) => setF({ ...f, date: e.currentTarget.value || today() })} />
+        <Select label="אמצעי" data={['העברה בנקאית', 'ביט', 'פייבוקס', 'מזומן', 'קיזוז']} value={f.method} onChange={(v) => setF({ ...f, method: v ?? 'העברה בנקאית' })} allowDeselect={false} />
+        <TextInput label="הערה" value={f.note} onChange={(e) => setF({ ...f, note: e.currentTarget.value })} />
+        <Stack gap={4}>
+          <Text size="sm" fw={500}>אסמכתא (צילום מסך או קובץ)</Text>
+          {files.map((x, i) => <Group key={i} justify="space-between" wrap="nowrap"><Text size="sm" style={{ overflowWrap: 'anywhere' }}>{x.name}</Text>
+            <ActionIcon variant="subtle" color="red" aria-label={`הסרת ${x.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}>✕</ActionIcon></Group>)}
+          <FileButton multiple onChange={add} accept="image/*,application/pdf">{(p) => <Button {...p} variant="light" size="xs" style={{ alignSelf: 'start' }}>בחירת קבצים</Button>}</FileButton>
+          <Text size="xs" c="dimmed">{PASTE_HINT}</Text>
+        </Stack>
+        {error && <Alert color="red">{error}</Alert>}
+        <Button type="submit" loading={busy}>{partial ? 'שמירת תשלום חלקי' : 'שמירת ההעברה'}</Button>
+      </Stack></form>
+    </Modal>
+  );
 }
 
 const sum = (rows: { amount: number }[]) => rows.reduce((s, x) => s + Number(x.amount), 0);
@@ -99,11 +143,7 @@ function SplitTable({ members, data, bal, net }: { members: Member[]; data: Mont
 function Transfers({ list, members, data, onDone }: { list: Settlement[]; members: Member[]; data: MonthData; onDone: () => void }) {
   const [busy, setBusy] = useState('');
   const name = (id: number) => members.find((m) => m.id === id)?.name ?? '';
-  const record = async (s: Settlement) => {
-    setBusy(`${s.from}-${s.to}`);
-    await supabase.from('transfers').insert({ from_member: s.from, to_member: s.to, amount: s.amount, note: 'העברה חודשית' });
-    setBusy(''); onDone();
-  };
+  const [open, setOpen] = useState<Settlement | null>(null);
   // Balanced: close the month so next month starts from zero.
   const close = async () => {
     setBusy('close');
@@ -124,9 +164,10 @@ function Transfers({ list, members, data, onDone }: { list: Settlement[]; member
       {list.map((s) => (
         <Group key={`${s.from}-${s.to}`} justify="space-between" gap="xs">
           <Text><b>{name(s.from)}</b> מעביר/ה ל<b>{name(s.to)}</b> <Text span fw={600} {...num}>{ils(s.amount)}</Text></Text>
-          <Button size="xs" variant="light" loading={busy === `${s.from}-${s.to}`} onClick={() => record(s)}>סימון כהועבר</Button>
+          <Button size="xs" variant="light" onClick={() => setOpen(s)}>סימון כהועבר</Button>
         </Group>
       ))}
+      {open && <TransferDialog s={open} name={name} onClose={(saved) => { setOpen(null); if (saved) onDone(); }} />}
     </Stack>
   );
 }

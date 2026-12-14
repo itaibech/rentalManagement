@@ -52,11 +52,49 @@ export function PendingFiles({ files, setFiles }: { files: File[]; setFiles: (f:
 }
 
 /** Files attached to one row (signed contract, check photo, receipt). Private bucket, short-lived links. */
+const kind = (name: string) => (/\.(png|jpe?g|gif|webp|heic|bmp)$/i.test(name) ? 'image' : /\.pdf$/i.test(name) ? 'pdf' : 'other');
+
+/** Popup that shows images and PDFs in place; arrows move between the row's files (e.g. one photo per signed page). */
+export function FileViewer({ files, start = 0, onClose }: { files: Row[]; start?: number; onClose: () => void }) {
+  const [i, setI] = useState(start);
+  const [url, setUrl] = useState('');
+  const f = files[i], name = String(f?.name ?? '');
+  useEffect(() => {
+    setUrl('');
+    if (f) supabase.storage.from('rental').createSignedUrl(String(f.path), 600).then(({ data }) => setUrl(data?.signedUrl ?? ''));
+  }, [f]);
+  return (
+    <Modal opened onClose={onClose} size="xl" fullScreen={typeof window !== 'undefined' && window.innerWidth < 768}
+      title={<Text fw={600} style={{ overflowWrap: 'anywhere' }}>{name}{files.length > 1 && ` (${i + 1}/${files.length})`}</Text>}>
+      <Stack>
+        {!url ? <Text c="dimmed">טוען…</Text>
+          : kind(name) === 'image' ? <img src={url} alt={name} style={{ maxWidth: '100%', maxHeight: '75vh', objectFit: 'contain', margin: '0 auto', display: 'block' }} />
+          : kind(name) === 'pdf' ? <iframe src={url} title={name} style={{ width: '100%', height: '75vh', border: 0 }} />
+          : <Text>אי אפשר להציג את סוג הקובץ הזה כאן. אפשר לפתוח או להוריד אותו בקישור למטה.</Text>}
+        <Group justify="space-between">
+          <Anchor href={url || undefined} target="_blank" rel="noopener" size="sm">פתיחה בחלון חדש / הורדה</Anchor>
+          {files.length > 1 && <Group gap="xs">
+            <Button size="xs" variant="light" disabled={i === 0} onClick={() => setI(i - 1)}>הקודם</Button>
+            <Button size="xs" variant="light" disabled={i === files.length - 1} onClick={() => setI(i + 1)}>הבא</Button></Group>}
+        </Group>
+      </Stack>
+    </Modal>
+  );
+}
+
 export function AttachmentsButton({ link, id, apartmentId, label = 'קבצים', onUploaded }: { link: Link; id: number; apartmentId?: number | null; label?: string; onUploaded?: () => void }) {
   const [open, setOpen] = useState(false);
+  const [view, setView] = useState(false);
+  const [files, setFiles] = useState<Row[]>([]);
+  const load = useCallback(() => {
+    supabase.from('attachments').select('id, name, path').eq(link, id).order('created_at').then(({ data }) => setFiles((data ?? []) as Row[]));
+  }, [link, id]);
+  useEffect(load, [load]);
   return <>
+    {files.length > 0 && <Button size="compact-sm" variant="subtle" onClick={() => setView(true)} aria-label={`צפייה ב${label}`}>צפייה{files.length > 1 ? ` (${files.length})` : ''}</Button>}
     <Button size="compact-sm" variant="subtle" onClick={() => setOpen(true)}>{label}</Button>
-    {open && <Modal opened onClose={() => setOpen(false)} title={label}><AttachmentList link={link} id={id} apartmentId={apartmentId} onUploaded={onUploaded} /></Modal>}
+    {open && <Modal opened onClose={() => { setOpen(false); load(); }} title={label}><AttachmentList link={link} id={id} apartmentId={apartmentId} onUploaded={onUploaded} /></Modal>}
+    {view && <FileViewer files={files} onClose={() => setView(false)} />}
   </>;
 }
 
@@ -77,10 +115,7 @@ export function AttachmentList({ link, id, apartmentId, onUploaded }: { link: Li
     setError(err); setBusy(false); reload(); if (!err) onUploaded?.();
   }, [link, id, apartmentId, reload, onUploaded]);
   usePasteFiles(upload);
-  const open = async (path: string) => {
-    const { data } = await supabase.storage.from('rental').createSignedUrl(path, 60);
-    if (data) window.open(data.signedUrl, '_blank', 'noopener');
-  };
+  const [view, setView] = useState<number | null>(null);
   const remove = async (r: Row) => {
     await supabase.storage.from('rental').remove([String(r.path)]);
     await supabase.from('attachments').delete().eq('id', r.id); reload();
@@ -91,7 +126,7 @@ export function AttachmentList({ link, id, apartmentId, onUploaded }: { link: Li
       <Text size="xs" c="dimmed">{PASTE_HINT}</Text>
       {rows.map((r) => (
         <Group key={r.id} justify="space-between" wrap="nowrap">
-          <Anchor component="button" type="button" onClick={() => open(String(r.path))} style={{ overflowWrap: 'anywhere' }}>{String(r.name)}</Anchor>
+          <Anchor component="button" type="button" onClick={() => setView(rows.indexOf(r))} style={{ overflowWrap: 'anywhere' }}>{String(r.name)}</Anchor>
           <Group gap="xs" wrap="nowrap"><Text size="xs" c="dimmed">{shortDate(r.created_at)}</Text>
             <ActionIcon color="red" variant="subtle" onClick={() => remove(r)} aria-label={`מחיקת ${r.name}`}>✕</ActionIcon></Group>
         </Group>
@@ -100,6 +135,7 @@ export function AttachmentList({ link, id, apartmentId, onUploaded }: { link: Li
       <FileButton multiple onChange={upload} accept="image/*,application/pdf,.doc,.docx">
         {(props) => <Button {...props} loading={busy} variant="light">העלאת קבצים (אפשר כמה יחד)</Button>}
       </FileButton>
+      {view !== null && <FileViewer files={rows} start={view} onClose={() => setView(null)} />}
     </Stack>
   );
 }

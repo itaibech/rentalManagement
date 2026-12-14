@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { Alert, Badge, Box, Button, Checkbox, Group, Modal, MultiSelect, NumberInput, Paper, ScrollArea, Select, Skeleton, Stack, Table, Text, Textarea, TextInput, Title } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
 import { supabase, ils, type Row, type Value } from '@/lib/supabase';
+import { AttachmentList, PendingFiles, uploadFiles, type Link } from '@/components/Attachments';
 
 export interface Field {
   key: string; label: string;
@@ -42,6 +43,7 @@ function display(f: Field, v: Value, l: Lookups): ReactNode {
 interface Props {
   table: string; title: string; description?: string; fields: Field[]; order: string; ascending?: boolean; addLabel?: string;
   emptyText?: string; notice?: ReactNode; onChange?: () => void; rowActions?: (row: Row, reload: () => void) => ReactNode; toolbar?: (reload: () => void) => ReactNode;
+  /** Attach files from the add/edit dialog. */ attach?: { link: Link; label: string };
   /** Replace the default table (e.g. group rows). */ render?: (rows: Row[], edit: (r: Row) => void, reload: () => void) => ReactNode; preview?: (values: Partial<Row>, l: Lookups) => ReactNode;
 }
 
@@ -154,11 +156,12 @@ function CardList({ fields, rows, lookups, onEdit, actions }: TableProps & { row
 
 type Op = PromiseLike<{ error: { message: string } | null }>;
 
-function EditModal({ table, fields, lookups, row, preview, onClose }: Props & { lookups: Lookups; row: Partial<Row>; onClose: (changed: boolean) => void }) {
+function EditModal({ table, fields, lookups, row, preview, attach, onClose }: Props & { lookups: Lookups; row: Partial<Row>; onClose: (changed: boolean) => void }) {
   const [values, setValues] = useState<Partial<Row>>(row);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
   const missing = fields.filter((f) => f.required && (values[f.key] === null || values[f.key] === undefined || values[f.key] === '')).map((f) => f.label);
   const run = async (op: Op, verb: string) => {
     setBusy(true); const { error: e } = await op; setBusy(false);
@@ -166,7 +169,13 @@ function EditModal({ table, fields, lookups, row, preview, onClose }: Props & { 
   };
   const save = () => {
     const { id, ...rest } = values as Row;
-    run(id ? supabase.from(table).update(rest).eq('id', id) : supabase.from(table).insert(rest as object), 'שמירה');
+    if (id || !attach || !files.length) return run(id ? supabase.from(table).update(rest).eq('id', id) : supabase.from(table).insert(rest as object), 'שמירה');
+    run((async () => { // new row with files: insert, then upload linked to its id
+      const { data, error: e } = await supabase.from(table).insert(rest as object).select('id').single();
+      if (e || !data) return { error: e ?? { message: '' } };
+      const err = await uploadFiles(files, { [attach.link]: data.id, apartment_id: rest.apartment_id ? Number(rest.apartment_id) : null });
+      return { error: err ? { message: `נשמר, אבל ${err}` } : null };
+    })(), 'שמירה');
   };
   return (
     <Modal opened onClose={() => onClose(false)} title={<Text fw={600}>{row.id ? 'עריכה' : 'הוספה'}</Text>} size="lg">
@@ -174,6 +183,8 @@ function EditModal({ table, fields, lookups, row, preview, onClose }: Props & { 
         <Stack>
           {fields.map((f) => <FieldInput key={f.key} f={f} value={values[f.key] ?? null} lookups={lookups} onChange={(v) => setValues((s) => ({ ...s, [f.key]: v }))} />)}
           {preview?.(values, lookups)}
+          {attach && <Stack gap={4}><Text size="sm" fw={500}>{attach.label}</Text>
+            {row.id ? <AttachmentList link={attach.link} id={row.id} apartmentId={row.apartment_id ? Number(row.apartment_id) : null} /> : <PendingFiles files={files} setFiles={setFiles} />}</Stack>}
           {error && <Alert color="red">{error}</Alert>}
           <Group justify="space-between">
             <Button type="submit" loading={busy}>שמירה</Button>

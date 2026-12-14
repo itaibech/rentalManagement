@@ -4,7 +4,7 @@ import { ActionIcon, Alert, Anchor, Button, FileButton, Group, Modal, Stack, Tex
 import { shortDate } from '@/components/EntityPage';
 import { supabase, type Row } from '@/lib/supabase';
 
-type Link = 'contract_id' | 'rent_payment_id' | 'expense_id' | 'transfer_id' | 'insurance_id';
+export type Link = 'contract_id' | 'rent_payment_id' | 'expense_id' | 'transfer_id' | 'insurance_id';
 
 /** Ctrl/⌘+V anywhere on the page uploads pasted screenshots or copied files. Text pastes into inputs are left alone. */
 export function usePasteFiles(upload: (files: File[]) => void) {
@@ -37,6 +37,20 @@ export async function uploadFiles(files: File[], links: Record<string, number | 
 
 export const PASTE_HINT = 'אפשר גם להדביק (Ctrl+V / ⌘+V) צילום מסך או קובץ שהועתק.';
 
+/** Files chosen before the row exists; the caller uploads them after saving. */
+export function PendingFiles({ files, setFiles }: { files: File[]; setFiles: (f: File[]) => void }) {
+  const add = useCallback((more: File[]) => setFiles([...files, ...more]), [files, setFiles]);
+  usePasteFiles(add);
+  return (
+    <Stack gap={4}>
+      {files.map((x, i) => <Group key={i} justify="space-between" wrap="nowrap"><Text size="sm" style={{ overflowWrap: 'anywhere' }}>{x.name}</Text>
+        <ActionIcon variant="subtle" color="red" aria-label={`הסרת ${x.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}>✕</ActionIcon></Group>)}
+      <FileButton multiple onChange={add} accept="image/*,application/pdf,.doc,.docx">{(p) => <Button {...p} variant="light" size="xs" style={{ alignSelf: 'start' }}>בחירת קבצים (אפשר כמה יחד)</Button>}</FileButton>
+      <Text size="xs" c="dimmed">{PASTE_HINT}</Text>
+    </Stack>
+  );
+}
+
 /** Files attached to one row (signed contract, check photo, receipt). Private bucket, short-lived links. */
 export function AttachmentsButton({ link, id, apartmentId, label = 'קבצים', onUploaded }: { link: Link; id: number; apartmentId?: number | null; label?: string; onUploaded?: () => void }) {
   const [open, setOpen] = useState(false);
@@ -46,7 +60,7 @@ export function AttachmentsButton({ link, id, apartmentId, label = 'קבצים',
   </>;
 }
 
-function AttachmentList({ link, id, apartmentId, onUploaded }: { link: Link; id: number; apartmentId?: number | null; onUploaded?: () => void }) {
+export function AttachmentList({ link, id, apartmentId, onUploaded }: { link: Link; id: number; apartmentId?: number | null; onUploaded?: () => void }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

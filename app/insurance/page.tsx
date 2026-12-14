@@ -17,6 +17,7 @@ export default function Insurance() {
       { key: 'premium', label: 'פרמיה שנתית', type: 'money' },
       { key: 'notes', label: 'הערות', type: 'textarea', hideInTable: true },
     ]}
+    attach={{ link: 'insurance_id', label: 'קבצי הפוליסה' }}
     rowActions={(r) => <>
       {soon(r.end_date) && <Badge color={String(r.end_date) < new Date().toISOString().slice(0, 10) ? 'red' : 'orange'} variant="light" mb={4}>לחדש</Badge>}
       <AttachmentsButton link="insurance_id" id={r.id} apartmentId={Number(r.apartment_id)} label="פוליסה" />

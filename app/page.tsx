@@ -13,7 +13,7 @@ const day = (offset: number) => new Date(Date.now() + offset * 864e5).toISOStrin
 const addMonth = (m: string) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo, 1)).toISOString().slice(0, 7); };
 const monthStart = () => new Date().toISOString().slice(0, 7) + '-01';
 
-interface Data { bal: Map<number, number>; tasks: Row[]; rentThisMonth: number; openExpenses: number; due: string; done: Row[]; open: number; nextMonth: string; drafts: Row[] }
+interface Data { bal: Map<number, number>; tasks: Row[]; rentThisMonth: number; openExpenses: number; due: string; done: Row[]; open: number; nextMonth: string; drafts: Row[]; policies: Row[] }
 
 function useDashboard(members: Row[]) {
   const [data, setData] = useState<Data | null>(null);
@@ -24,6 +24,7 @@ function useDashboard(members: Row[]) {
       supabase.from('rent_payments').select('amount').eq('month', monthStart())]);
     const last = await supabase.from('rent_payments').select('month').order('month', { ascending: false }).limit(1);
     const drafts = await supabase.from('contracts').select('id, apartment_id, end_date').eq('status', 'טיוטה');
+    const pol = await supabase.from('insurance').select('id, apartment_id, end_date').order('end_date', { ascending: false });
     setData({
       bal: balances(members as unknown as Member[], e.data ?? [], r.data ?? [], t.data ?? []),
       tasks: (k.data ?? []) as Row[],
@@ -32,6 +33,8 @@ function useDashboard(members: Row[]) {
       // Latest open rent month decides the deadline (November rent → 10 December).
       due: transferDue(String((r.data ?? []).map((x) => x.month).sort().pop() ?? monthStart()).slice(0, 7)),
       drafts: (drafts.data ?? []) as Row[],
+      // Latest policy per apartment, only when it ends within 60 days.
+      policies: ((pol.data ?? []) as Row[]).filter((x, i, all) => all.findIndex((y) => y.apartment_id === x.apartment_id) === i && String(x.end_date) <= day(60)),
       open: (e.data ?? []).length + (r.data ?? []).length + (t.data ?? []).length,
       nextMonth: last.data?.[0] ? addMonth(String(last.data[0].month).slice(0, 7)) : monthStart().slice(0, 7),
       done: ((t.data ?? []) as Row[]).sort((a, b) => String(b.date).localeCompare(String(a.date))),
@@ -67,7 +70,7 @@ export default function Dashboard() {
           <Anchor component={Link} href="/expenses/" size="sm">לכל ההוצאות</Anchor>
         </Card>
       </SimpleGrid>
-      <Upcoming tasks={data.tasks} ending={ending} drafts={data.drafts} onDone={load} />
+      <Upcoming tasks={data.tasks} ending={ending} drafts={data.drafts} policies={data.policies} apartments={apartments} onDone={load} />
     </Stack>
   );
 }
@@ -211,7 +214,7 @@ function ReminderMenu({ actions }: { actions: { label: string; run: () => void |
   );
 }
 
-function Upcoming({ tasks, ending, drafts, onDone }: { tasks: Row[]; ending: Row[]; drafts: Row[]; onDone: () => void }) {
+function Upcoming({ tasks, ending, drafts, policies, apartments, onDone }: { tasks: Row[]; ending: Row[]; drafts: Row[]; policies: Row[]; apartments: Row[]; onDone: () => void }) {
   const today = day(0);
   const [, rerender] = useState(0);
   const hidden = snoozed(), visible = (key: string) => !hidden[key] || hidden[key] <= today;
@@ -226,6 +229,7 @@ function Upcoming({ tasks, ending, drafts, onDone }: { tasks: Row[]; ending: Row
     onDone();
   };
   const contracts = ending.filter((a) => visible(`a${a.id}:${a.contract_end}`)), due = tasks.filter((t) => visible(`t${t.id}`));
+  const ins = policies.filter((p) => visible(`i${p.id}`));
   return (
     <Card>
       <Group justify="space-between" mb="sm"><Title order={4}>בקרוב</Title><Anchor component={Link} href="/tasks/" size="sm">כל התזכורות</Anchor></Group>
@@ -235,7 +239,10 @@ function Upcoming({ tasks, ending, drafts, onDone }: { tasks: Row[]; ending: Row
           <ReminderMenu actions={[{ label: 'החוזה נחתם', run: signed(a) }, ...later(`a${a.id}:${a.contract_end}`)]} /></Group>)}
         {due.map((t) => <Group key={t.id} gap="xs" justify="space-between" wrap="nowrap"><Group gap="xs"><Badge color={String(t.due_date) < today ? 'red' : 'sea'} variant="light">{shortDate(t.due_date)}</Badge><Text size="sm">{String(t.title)}</Text></Group>
           <ReminderMenu actions={[{ label: 'בוצע', run: async () => { await supabase.from('tasks').update({ done: true }).eq('id', t.id); onDone(); } }, ...later(`t${t.id}`)]} /></Group>)}
-        {contracts.length + due.length === 0 && <Text c="dimmed" size="sm">אין חוזים או תזכורות ב-60 הימים הקרובים.</Text>}
+        {ins.map((p) => <Group key={`i${p.id}`} gap="xs" justify="space-between" wrap="nowrap"><Group gap="xs"><Badge color={String(p.end_date) < today ? 'red' : 'orange'} variant="light">ביטוח</Badge>
+          <Text size="sm">{String(apartments.find((a) => a.id === p.apartment_id)?.name ?? '')}: הביטוח {String(p.end_date) < today ? 'הסתיים' : 'מסתיים'} ב-{shortDate(p.end_date)}. <Anchor component={Link} href="/insurance/" size="sm">להעלאת פוליסה חדשה</Anchor></Text></Group>
+          <ReminderMenu actions={[{ label: 'הביטוח חודש', run: () => { snooze(`i${p.id}`, '9999-12-31'); rerender((n) => n + 1); } }, ...later(`i${p.id}`)]} /></Group>)}
+        {contracts.length + due.length + ins.length === 0 && <Text c="dimmed" size="sm">אין חוזים או תזכורות ב-60 הימים הקרובים.</Text>}
       </Stack>
     </Card>
   );

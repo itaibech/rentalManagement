@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActionIcon, Alert, Anchor, Button, FileButton, Group, Modal, Stack, Text } from '@mantine/core';
 import { shortDate } from '@/components/EntityPage';
 import { supabase, type Row } from '@/lib/supabase';
@@ -55,6 +55,36 @@ export function PendingFiles({ files, setFiles }: { files: File[]; setFiles: (f:
 const kind = (name: string) => (/\.(png|jpe?g|gif|webp|heic|bmp)$/i.test(name) ? 'image' : /\.pdf$/i.test(name) ? 'pdf' : 'other');
 
 /** Popup that shows images and PDFs in place; arrows move between the row's files (e.g. one photo per signed page). */
+// Every page as a canvas, stacked in a scrollable column. pdf.js is loaded only when a PDF is opened.
+function PdfPages({ url }: { url: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    let dead = false;
+    el.replaceChildren();
+    (async () => {
+      const pdfjs = await import('pdfjs-dist');
+      pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
+      const doc = await pdfjs.getDocument({ url }).promise;
+      for (let n = 1; n <= doc.numPages && !dead; n++) {
+        const page = await doc.getPage(n);
+        const scale = (el.clientWidth / page.getViewport({ scale: 1 }).width) * Math.min(window.devicePixelRatio, 2);
+        const viewport = page.getViewport({ scale });
+        const canvas = document.createElement('canvas');
+        Object.assign(canvas, { width: viewport.width, height: viewport.height });
+        Object.assign(canvas.style, { width: '100%', display: 'block', marginBottom: '8px', boxShadow: '0 0 0 1px #ddd' });
+        el.append(canvas);
+        await page.render({ canvas, viewport }).promise;
+      }
+    })().catch(() => setError(true));
+    return () => { dead = true; };
+  }, [url]);
+  if (error) return <Text c="red">לא הצלחנו להציג את ה-PDF. אפשר לפתוח אותו בקישור למטה.</Text>;
+  return <div ref={box} style={{ maxHeight: '75vh', overflowY: 'auto', touchAction: 'pan-y pinch-zoom' }} />;
+}
+
 export function FileViewer({ files, start = 0, onClose }: { files: Row[]; start?: number; onClose: () => void }) {
   const [i, setI] = useState(start);
   const [url, setUrl] = useState('');
@@ -70,8 +100,8 @@ export function FileViewer({ files, start = 0, onClose }: { files: Row[]; start?
       <Stack>
         {!url ? <Text c="dimmed">טוען…</Text>
           : kind(name) === 'image' ? <img src={url} alt={name} style={{ maxWidth: '100%', maxHeight: '75vh', objectFit: 'contain', margin: '0 auto', display: 'block' }} />
-          // Phones/tablets can't scroll a PDF inside an iframe (iOS shows page 1 only), so hand it to the native viewer.
-          : kind(name) === 'pdf' && touch ? <Button component="a" href={url} target="_blank" rel="noopener" size="lg" my="xl">פתיחת ה-PDF לצפייה בכל העמודים</Button>
+          // Phones/tablets can't scroll a PDF inside an iframe (iOS shows page 1 only), so draw the pages with pdf.js.
+          : kind(name) === 'pdf' && touch ? <PdfPages url={url} />
           : kind(name) === 'pdf' ? <iframe src={url} title={name} style={{ width: '100%', height: '75vh', border: 0 }} />
           : <Text>אי אפשר להציג את סוג הקובץ הזה כאן. אפשר לפתוח או להוריד אותו בקישור למטה.</Text>}
         <Group justify="space-between">

@@ -59,6 +59,7 @@ export function FileViewer({ files, start = 0, onClose }: { files: Row[]; start?
   const [i, setI] = useState(start);
   const [url, setUrl] = useState('');
   const f = files[i], name = String(f?.name ?? '');
+  const touch = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
   useEffect(() => {
     setUrl('');
     if (f) supabase.storage.from('rental').createSignedUrl(String(f.path), 600).then(({ data }) => setUrl(data?.signedUrl ?? ''));
@@ -69,6 +70,8 @@ export function FileViewer({ files, start = 0, onClose }: { files: Row[]; start?
       <Stack>
         {!url ? <Text c="dimmed">טוען…</Text>
           : kind(name) === 'image' ? <img src={url} alt={name} style={{ maxWidth: '100%', maxHeight: '75vh', objectFit: 'contain', margin: '0 auto', display: 'block' }} />
+          // Phones/tablets can't scroll a PDF inside an iframe (iOS shows page 1 only), so hand it to the native viewer.
+          : kind(name) === 'pdf' && touch ? <Button component="a" href={url} target="_blank" rel="noopener" size="lg" my="xl">פתיחת ה-PDF לצפייה בכל העמודים</Button>
           : kind(name) === 'pdf' ? <iframe src={url} title={name} style={{ width: '100%', height: '75vh', border: 0 }} />
           : <Text>אי אפשר להציג את סוג הקובץ הזה כאן. אפשר לפתוח או להוריד אותו בקישור למטה.</Text>}
         <Group justify="space-between">

@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { FileViewer, PASTE_HINT, uploadFiles, usePasteFiles } from '@/components/Attachments';
-import { ActionIcon, Alert, Anchor, Badge, FileInput, Group, Select, Stack, Table, Text, Title } from '@mantine/core';
+import { ActionIcon, Alert, Anchor, Badge, Button, FileInput, Group, Select, Stack, Table, Text, Title } from '@mantine/core';
 import { shortDate, useLookups } from '@/components/EntityPage';
 import { supabase, type Row } from '@/lib/supabase';
 
@@ -43,6 +43,7 @@ export default function Files() {
           <Table.Td><Anchor component="button" type="button" onClick={() => setView(rows.indexOf(r))}>{String(r.name)}</Anchor></Table.Td>
           <Table.Td>{r.apartment_id ? <Badge variant="light" color="sand" radius="sm">{aptName(r.apartment_id)}</Badge> : null}</Table.Td>
           <Table.Td>{shortDate(r.created_at)}</Table.Td>
+          <Table.Td><Button size="compact-xs" variant="light" onClick={() => setView(rows.indexOf(r))}>צפייה</Button></Table.Td>
           <Table.Td><ActionIcon color="red" variant="subtle" onClick={() => remove(r)} aria-label={`מחיקת ${r.name}`}>✕</ActionIcon></Table.Td>
         </Table.Tr>
       ))}</Table.Tbody></Table>

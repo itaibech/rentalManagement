@@ -10,6 +10,8 @@ export default function Transfers() {
     { key: 'amount', label: 'סכום', type: 'money', required: true },
     { key: 'method', label: 'אמצעי', type: 'select', options: ['העברה בנקאית', 'ביט', 'פייבוקס', 'מזומן', 'קיזוז'], default: 'העברה בנקאית' },
     { key: 'note', label: 'הערה' },
+    { key: 'caregiver', label: 'לקופת המטפלת', type: 'bool', default: false, hint: 'במקום ללינה: נחשב כתשלום ללינה, והכסף נשמר בקופה' },
+    { key: 'held_by', label: 'הכסף בקופה אצל', type: 'member', hint: 'רק להעברה לקופה. ריק = איה', hideInTable: true },
     { key: 'settled', label: 'כבר התחשבנו על זה', type: 'bool', default: false, hideInTable: true },
   ]} rowActions={(r) => <AttachmentsButton link="transfer_id" id={r.id} label="אסמכתא" />} />;
 }

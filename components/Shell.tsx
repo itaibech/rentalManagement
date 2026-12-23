@@ -9,7 +9,7 @@ import { supabase } from '@/lib/supabase';
 
 // Grouped by what people come to do: money first, then property records.
 const sections = [
-  { title: 'כסף', links: [['/', 'מי חייב למי'], ['/income/', 'שכר דירה חודשי'], ['/expenses/', 'הוצאות'], ['/transfers/', 'העברות']] },
+  { title: 'כסף', links: [['/', 'מי חייב למי'], ['/income/', 'שכר דירה חודשי'], ['/expenses/', 'הוצאות'], ['/transfers/', 'העברות'], ['/caregiver/', 'מטפלת']] },
   { title: 'נכסים', links: [['/apartments/', 'דירות'], ['/contracts/', 'חוזים'], ['/insurance/', 'ביטוח'], ['/tenants/', 'דיירים'], ['/tasks/', 'תזכורות'], ['/files/', 'מסמכים']] },
   { title: 'הגדרות', links: [['/members/', 'שותפים']] },
 ] as const;

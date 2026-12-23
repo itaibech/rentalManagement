@@ -1,8 +1,8 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
-import { FileViewer, PASTE_HINT, uploadFiles, usePasteFiles } from '@/components/Attachments';
+import { deleteFile, FileViewer, PASTE_HINT, uploadFiles, usePasteFiles } from '@/components/Attachments';
 import { ActionIcon, Alert, Anchor, Badge, Button, FileInput, Group, Select, Stack, Table, Text, Title } from '@mantine/core';
-import { shortDate, useLookups } from '@/components/EntityPage';
+import { ConfirmDelete, shortDate, useLookups } from '@/components/EntityPage';
 import { supabase, type Row } from '@/lib/supabase';
 
 // Insurance policies, contracts, receipts. Private bucket "rental"; links are short-lived signed URLs.
@@ -22,11 +22,7 @@ export default function Files() {
   }, [apartment, reload]);
   usePasteFiles(upload);
   const [view, setView] = useState<number | null>(null);
-  const remove = async (r: Row) => {
-    if (!confirm(`למחוק את ${r.name}?`)) return;
-    await supabase.storage.from('rental').remove([String(r.path)]);
-    await supabase.from('attachments').delete().eq('id', r.id); reload();
-  };
+  const [removing, setRemoving] = useState<Row | null>(null);
   const aptName = (id: unknown) => String(apartments.find((a) => a.id === id)?.name ?? '');
   return (
     <Stack>
@@ -44,10 +40,11 @@ export default function Files() {
           <Table.Td>{r.apartment_id ? <Badge variant="light" color="sand" radius="sm">{aptName(r.apartment_id)}</Badge> : null}</Table.Td>
           <Table.Td>{shortDate(r.created_at)}</Table.Td>
           <Table.Td><Button size="compact-xs" variant="light" onClick={() => setView(rows.indexOf(r))}>צפייה</Button></Table.Td>
-          <Table.Td><ActionIcon color="red" variant="subtle" onClick={() => remove(r)} aria-label={`מחיקת ${r.name}`}>✕</ActionIcon></Table.Td>
+          <Table.Td><ActionIcon color="red" variant="subtle" onClick={() => setRemoving(r)} aria-label={`מחיקת ${r.name}`}>✕</ActionIcon></Table.Td>
         </Table.Tr>
       ))}</Table.Tbody></Table>
       {view !== null && <FileViewer files={rows} start={view} onClose={() => setView(null)} />}
+      {removing && <ConfirmDelete what={`הקובץ ${removing.name}`} onConfirm={() => deleteFile(removing)} onClose={(done) => { setRemoving(null); if (done) reload(); }} />}
     </Stack>
   );
 }

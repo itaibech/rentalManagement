@@ -1,9 +1,9 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Alert, Badge, Box, Button, Checkbox, Group, Modal, MultiSelect, NumberInput, Paper, ScrollArea, Select, Skeleton, Stack, Table, Text, Textarea, TextInput, Title } from '@mantine/core';
+import { ActionIcon, Alert, Badge, Box, Button, Checkbox, Group, Modal, MultiSelect, NumberInput, Paper, ScrollArea, Select, Skeleton, Stack, Table, Text, Textarea, TextInput, Title } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
 import { supabase, ils, type Row, type Value } from '@/lib/supabase';
-import { AttachmentList, PendingFiles, uploadFiles, type Link } from '@/components/Attachments';
+import { AttachmentList, deleteRow, PendingFiles, uploadFiles, type Link } from '@/components/Attachments';
 
 export interface Field {
   key: string; label: string;
@@ -58,10 +58,29 @@ function useRows(table: string, order: string, ascending: boolean) {
   return { rows, error, reload };
 }
 
+/** Warning dialog before any permanent delete. onConfirm returns an error message or ''. */
+export function ConfirmDelete({ what, details, note, onConfirm, onClose }: { what: string; details?: ReactNode; note?: string; onConfirm: () => Promise<string>; onClose: (deleted: boolean) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const go = async () => { setBusy(true); const e = await onConfirm(); setBusy(false); if (e) setError(`המחיקה נכשלה: ${e}`); else onClose(true); };
+  return (
+    <Modal opened centered onClose={() => onClose(false)} title={<Text fw={700} c="red">⚠️ למחוק את {what}?</Text>}>
+      <Stack>
+        {details}
+        <Alert color="red" variant="light">המחיקה היא לצמיתות ואי אפשר לבטל אותה.{note && ` ${note}`}</Alert>
+        {error && <Alert color="red">{error}</Alert>}
+        <Group justify="flex-end"><Button variant="default" onClick={() => onClose(false)} data-autofocus>ביטול</Button>
+          <Button color="red" loading={busy} onClick={go}>כן, למחוק</Button></Group>
+      </Stack>
+    </Modal>
+  );
+}
+
 export function EntityPage(p: Props) {
   const lookups = useLookups();
   const { rows, error, reload } = useRows(p.table, p.order, p.ascending ?? false);
   const [editing, setEditing] = useState<Partial<Row> | null>(null);
+  const [deleting, setDeleting] = useState<Row | null>(null);
   const [query, setQuery] = useState('');
   const [apt, setApt] = useState<string | null>(null);
   const hasApt = p.fields.some((f) => f.key === 'apartment_id');
@@ -84,16 +103,25 @@ export function EntityPage(p: Props) {
       </Group>
       {p.notice}
       {error && <Alert color="red">{error}</Alert>}
-      {p.render && filtered.length ? p.render(filtered, setEditing, reload) : <DataTable fields={p.fields} rows={rows === null ? null : filtered} lookups={lookups} onEdit={setEditing} actions={p.rowActions && ((r) => p.rowActions!(r, reload))}
+      {p.render && filtered.length ? p.render(filtered, setEditing, reload) : <DataTable fields={p.fields} rows={rows === null ? null : filtered} lookups={lookups} onEdit={setEditing} onDelete={setDeleting} actions={p.rowActions && ((r) => p.rowActions!(r, reload))}
         empty={rows?.length ? 'אין תוצאות לחיפוש הזה.' : p.emptyText ?? 'עדיין אין כאן כלום. לחצו על הכפתור למעלה כדי להוסיף.'} />}
-      {editing && <EditModal {...p} lookups={lookups} row={editing} onClose={(changed) => { setEditing(null); if (changed) { reload(); p.onChange?.(); } }} />}
+      {editing && <EditModal {...p} lookups={lookups} row={editing} onDelete={(r) => { setEditing(null); setDeleting(r); }} onClose={(changed) => { setEditing(null); if (changed) { reload(); p.onChange?.(); } }} />}
+      {deleting && <ConfirmDelete what="השורה" note={ROW_NOTE} details={<RowSummary fields={p.fields} row={deleting} lookups={lookups} />} onConfirm={() => deleteRow(p.table, deleting.id)}
+        onClose={(done) => { setDeleting(null); if (done) { reload(); p.onChange?.(); } }} />}
     </Stack>
   );
 }
 
+const ROW_NOTE = 'קבצים מצורפים יימחקו גם הם, וסכומים ב״מי חייב למי״ יחושבו מחדש.';
+
+function RowSummary({ fields, row, lookups }: { fields: Field[]; row: Row; lookups: Lookups }) {
+  return <Group gap="xs">{fields.filter((f) => !f.hideInTable && row[f.key] !== null && row[f.key] !== '').slice(0, 5)
+    .map((f) => <Text key={f.key} size="sm" component="div"><Text span c="dimmed" size="sm">{f.label}: </Text>{display(f, row[f.key], lookups)}</Text>)}</Group>;
+}
+
 const alignEnd = (f: Field) => (f.type === 'money' || f.type === 'number' || f.type === 'percent' ? 'end' : undefined);
 
-interface TableProps { fields: Field[]; rows: Row[] | null; lookups: Lookups; onEdit: (r: Row) => void; empty: string; actions?: (r: Row) => ReactNode }
+interface TableProps { fields: Field[]; rows: Row[] | null; lookups: Lookups; onEdit: (r: Row) => void; onDelete: (r: Row) => void; empty: string; actions?: (r: Row) => ReactNode }
 
 function DataTable(t: TableProps) {
   const mobile = useMediaQuery('(max-width: 48em)');
@@ -107,24 +135,25 @@ const totalOf = (rows: Row[], f: Field) => ils(rows.reduce((s, r) => s + Number(
 // Buttons inside a clickable row must not also open the editor.
 const stop = (node: ReactNode) => <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>{node}</div>;
 
-function WideTable({ fields, rows, lookups, onEdit, actions }: TableProps & { rows: Row[] }) {
+function WideTable({ fields, rows, lookups, onEdit, onDelete, actions }: TableProps & { rows: Row[] }) {
   const shown = fields.filter((f) => !f.hideInTable);
   return (
     <ScrollArea>
       <Table striped highlightOnHover stickyHeader miw={640}>
-        <Table.Thead><Table.Tr>{shown.map((f) => <Table.Th key={f.key} ta={alignEnd(f)}>{f.label}</Table.Th>)}{actions && <Table.Th />}</Table.Tr></Table.Thead>
+        <Table.Thead><Table.Tr>{shown.map((f) => <Table.Th key={f.key} ta={alignEnd(f)}>{f.label}</Table.Th>)}{actions && <Table.Th />}<Table.Th w={40} /></Table.Tr></Table.Thead>
         <Table.Tbody>
           {rows.map((r) => (
             <Table.Tr key={r.id} tabIndex={0} onClick={() => onEdit(r)} onKeyDown={(e) => e.key === 'Enter' && onEdit(r)} style={{ cursor: 'pointer' }}>
               {shown.map((f) => <Table.Td key={f.key} ta={alignEnd(f)}>{display(f, r[f.key], lookups)}</Table.Td>)}
               {actions && <Table.Td>{stop(actions(r))}</Table.Td>}
+              <Table.Td>{stop(<ActionIcon color="red" variant="subtle" aria-label="מחיקה" title="מחיקה" onClick={() => onDelete(r)}>✕</ActionIcon>)}</Table.Td>
             </Table.Tr>
           ))}
         </Table.Tbody>
         {shown.some(hasTotal) && (
           <Table.Tfoot><Table.Tr>{shown.map((f, i) => (
             <Table.Th key={f.key} ta={alignEnd(f)}>{hasTotal(f) ? totalOf(rows, f) : i === 0 ? `סה״כ (${rows.length})` : ''}</Table.Th>
-          ))}{actions && <Table.Th />}</Table.Tr></Table.Tfoot>
+          ))}{actions && <Table.Th />}<Table.Th /></Table.Tr></Table.Tfoot>
         )}
       </Table>
     </ScrollArea>
@@ -132,7 +161,7 @@ function WideTable({ fields, rows, lookups, onEdit, actions }: TableProps & { ro
 }
 
 // Phones: one card per row, label beside value, nothing scrolls sideways.
-function CardList({ fields, rows, lookups, onEdit, actions }: TableProps & { rows: Row[] }) {
+function CardList({ fields, rows, lookups, onEdit, onDelete, actions }: TableProps & { rows: Row[] }) {
   const [title, ...rest] = fields.filter((f) => !f.hideInTable);
   const money = fields.filter((f) => hasTotal(f) && !f.hideInTable);
   return (
@@ -146,7 +175,7 @@ function CardList({ fields, rows, lookups, onEdit, actions }: TableProps & { row
               <Text size="sm" ta="end" style={{ overflowWrap: 'anywhere', fontVariantNumeric: 'tabular-nums' }}>{display(f, r[f.key], lookups)}</Text>
             </Group>
           ))}
-          {actions && <Box mt="xs">{stop(actions(r))}</Box>}
+          <Group mt="xs" justify="space-between">{actions ? stop(actions(r)) : <span />}{stop(<ActionIcon color="red" variant="subtle" aria-label="מחיקה" title="מחיקה" onClick={() => onDelete(r)}>✕</ActionIcon>)}</Group>
         </Paper>
       ))}
       {money.map((f) => <Group key={f.key} justify="space-between" px="sm"><Text fw={600}>סה״כ {f.label} ({rows.length})</Text><Text fw={600}>{totalOf(rows, f)}</Text></Group>)}
@@ -156,11 +185,10 @@ function CardList({ fields, rows, lookups, onEdit, actions }: TableProps & { row
 
 type Op = PromiseLike<{ error: { message: string } | null }>;
 
-function EditModal({ table, fields, lookups, row, preview, attach, onClose }: Props & { lookups: Lookups; row: Partial<Row>; onClose: (changed: boolean) => void }) {
+function EditModal({ table, fields, lookups, row, preview, attach, onClose, onDelete }: Props & { lookups: Lookups; row: Partial<Row>; onClose: (changed: boolean) => void; onDelete: (r: Row) => void }) {
   const [values, setValues] = useState<Partial<Row>>(row);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const missing = fields.filter((f) => f.required && (values[f.key] === null || values[f.key] === undefined || values[f.key] === '')).map((f) => f.label);
   const run = async (op: Op, verb: string) => {
@@ -188,9 +216,7 @@ function EditModal({ table, fields, lookups, row, preview, attach, onClose }: Pr
           {error && <Alert color="red">{error}</Alert>}
           <Group justify="space-between">
             <Button type="submit" loading={busy}>שמירה</Button>
-            {row.id && (confirmDelete
-              ? <Button color="red" loading={busy} onClick={() => run(supabase.from(table).delete().eq('id', row.id!), 'מחיקה')}>כן, למחוק לצמיתות</Button>
-              : <Button color="red" variant="subtle" onClick={() => setConfirmDelete(true)}>מחיקה</Button>)}
+            {row.id && <Button color="red" variant="subtle" onClick={() => onDelete(row as Row)}>מחיקה</Button>}
           </Group>
         </Stack>
       </form>

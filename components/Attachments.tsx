@@ -1,10 +1,10 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActionIcon, Alert, Anchor, Button, FileButton, Group, Modal, Stack, Text } from '@mantine/core';
-import { shortDate } from '@/components/EntityPage';
+import { ConfirmDelete, shortDate } from '@/components/EntityPage';
 import { supabase, type Row } from '@/lib/supabase';
 
-export type Link = 'contract_id' | 'rent_payment_id' | 'expense_id' | 'transfer_id' | 'insurance_id';
+export type Link = 'contract_id' | 'rent_payment_id' | 'expense_id' | 'transfer_id' | 'insurance_id' | 'caregiver_payment_id';
 
 /** Ctrl/⌘+V anywhere on the page uploads pasted screenshots or copied files. Text pastes into inputs are left alone. */
 export function usePasteFiles(upload: (files: File[]) => void) {
@@ -33,6 +33,26 @@ export async function uploadFiles(files: File[], links: Record<string, number | 
     if (ins.error) return `ההעלאה של ${file.name} נכשלה: ${ins.error.message}`;
   }
   return '';
+}
+
+const LINKS: Record<string, Link> = { contracts: 'contract_id', rent_payments: 'rent_payment_id', expenses: 'expense_id',
+  transfers: 'transfer_id', insurance: 'insurance_id', caregiver_payments: 'caregiver_payment_id' };
+
+/** Delete a row and its attached files (storage too, not just the links). Returns an error message or ''. */
+export async function deleteRow(table: string, id: number): Promise<string> {
+  const link = LINKS[table];
+  const files = link ? (await supabase.from('attachments').select('path').eq(link, id)).data ?? [] : [];
+  const { error } = await supabase.from(table).delete().eq('id', id);
+  if (error) return error.message;
+  if (files.length) await supabase.storage.from('rental').remove(files.map((f) => String(f.path)));
+  return '';
+}
+
+/** Delete one attachment: the stored file and its record. */
+export async function deleteFile(r: Row): Promise<string> {
+  const { error } = await supabase.from('attachments').delete().eq('id', r.id);
+  if (!error) await supabase.storage.from('rental').remove([String(r.path)]);
+  return error?.message ?? '';
 }
 
 export const PASTE_HINT = 'אפשר גם להדביק (Ctrl+V / ⌘+V) צילום מסך או קובץ שהועתק.';
@@ -149,10 +169,7 @@ export function AttachmentList({ link, id, apartmentId, onUploaded }: { link: Li
   }, [link, id, apartmentId, reload, onUploaded]);
   usePasteFiles(upload);
   const [view, setView] = useState<number | null>(null);
-  const remove = async (r: Row) => {
-    await supabase.storage.from('rental').remove([String(r.path)]);
-    await supabase.from('attachments').delete().eq('id', r.id); reload();
-  };
+  const [removing, setRemoving] = useState<Row | null>(null);
   return (
     <Stack>
       {rows.length === 0 && <Text c="dimmed" size="sm">אין קבצים עדיין. אפשר להעלות צילום או PDF.</Text>}
@@ -161,7 +178,7 @@ export function AttachmentList({ link, id, apartmentId, onUploaded }: { link: Li
         <Group key={r.id} justify="space-between" wrap="nowrap">
           <Anchor component="button" type="button" onClick={() => setView(rows.indexOf(r))} style={{ overflowWrap: 'anywhere' }}>{String(r.name)}</Anchor>
           <Group gap="xs" wrap="nowrap"><Text size="xs" c="dimmed">{shortDate(r.created_at)}</Text>
-            <ActionIcon color="red" variant="subtle" onClick={() => remove(r)} aria-label={`מחיקת ${r.name}`}>✕</ActionIcon></Group>
+            <ActionIcon color="red" variant="subtle" onClick={() => setRemoving(r)} aria-label={`מחיקת ${r.name}`}>✕</ActionIcon></Group>
         </Group>
       ))}
       {error && <Alert color="red">{error}</Alert>}
@@ -169,6 +186,7 @@ export function AttachmentList({ link, id, apartmentId, onUploaded }: { link: Li
         {(props) => <Button {...props} loading={busy} variant="light">העלאת קבצים (אפשר כמה יחד)</Button>}
       </FileButton>
       {view !== null && <FileViewer files={rows} start={view} onClose={() => setView(null)} />}
+      {removing && <ConfirmDelete what={`הקובץ ${removing.name}`} onConfirm={() => deleteFile(removing)} onClose={(done) => { setRemoving(null); if (done) reload(); }} />}
     </Stack>
   );
 }

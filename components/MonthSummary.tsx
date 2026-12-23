@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
-import { ActionIcon, Alert, Button, Card, FileButton, Group, Modal, NumberInput, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core';
+import { ActionIcon, Alert, Button, Card, FileButton, Group, Modal, NumberInput, SegmentedControl, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core';
 import { PASTE_HINT, uploadFiles, usePasteFiles } from '@/components/Attachments';
 import { useMediaQuery } from '@mantine/hooks';
 import { balances, settle, type Expense, type Member, type Rent, type Settlement, type Transfer } from '@/lib/balance';
@@ -33,8 +33,12 @@ export async function recordMonth(month: string): Promise<string> {
 const today = () => new Date().toISOString().slice(0, 10);
 
 // Record one transfer: actual amount (partial allowed), date, method, note and receipt screenshots.
+/** Money owed to לינה can go to her directly or into the מטפלת fund (still counts as paid to her). */
+export const CAREGIVER_FOR = 'לינה';
+
 export function TransferDialog({ s, name, onClose }: { s: Settlement; name: (id: number) => string; onClose: (saved: boolean) => void }) {
-  const [f, setF] = useState({ amount: s.amount as number | '', date: today(), method: 'העברה בנקאית', note: '' });
+  const [f, setF] = useState({ amount: s.amount as number | '', date: today(), method: 'העברה בנקאית', note: '', fund: false });
+  const forLina = name(s.to) === CAREGIVER_FOR;
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -44,7 +48,7 @@ export function TransferDialog({ s, name, onClose }: { s: Settlement; name: (id:
   const save = async () => {
     if (amount <= 0) return setError('חסר למילוי: סכום');
     setBusy(true);
-    const { data, error: e } = await supabase.from('transfers').insert({ from_member: s.from, to_member: s.to, amount, date: f.date, method: f.method,
+    const { data, error: e } = await supabase.from('transfers').insert({ from_member: s.from, to_member: s.to, amount, date: f.date, method: f.method, caregiver: forLina && f.fund,
       note: [partial && 'תשלום חלקי', f.note].filter(Boolean).join(' · ') || null }).select('id').single();
     const err = e?.message ?? (files.length && data ? await uploadFiles(files, { transfer_id: data.id }) : '');
     setBusy(false);
@@ -52,8 +56,12 @@ export function TransferDialog({ s, name, onClose }: { s: Settlement; name: (id:
     onClose(true);
   };
   return (
-    <Modal opened onClose={() => onClose(false)} title={<Text fw={600}>{name(s.from)} מעביר/ה ל{name(s.to)}</Text>}>
+    <Modal opened onClose={() => onClose(false)} title={<Text fw={600}>{name(s.from)} מעביר/ה {f.fund ? 'לקופת המטפלת' : `ל${name(s.to)}`}</Text>}>
       <form onSubmit={(e) => { e.preventDefault(); save(); }}><Stack>
+        {forLina && <Stack gap={4}><Text size="sm" fw={500}>לאן הכסף הולך</Text>
+          <SegmentedControl fullWidth value={f.fund ? 'fund' : 'direct'} onChange={(v) => setF({ ...f, fund: v === 'fund' })}
+            data={[{ value: 'direct', label: `ל${name(s.to)}` }, { value: 'fund', label: 'לקופת המטפלת' }]} />
+          {f.fund && <Text size="xs" c="dimmed">נחשב כתשלום ל{name(s.to)}. הכסף נשמר בקופת המטפלת (אצל איה).</Text>}</Stack>}
         <NumberInput label="סכום שהועבר" description={`מתוך ${ils(s.amount)}. סכום נמוך יותר נשמר כתשלום חלקי`} required prefix="₪ " thousandSeparator decimalScale={2} min={0} max={s.amount} inputMode="decimal"
           value={f.amount} onChange={(v) => setF({ ...f, amount: v === '' ? '' : Number(v) })} />
         <TextInput type="date" label="תאריך ההעברה בפועל" value={f.date} onChange={(e) => setF({ ...f, date: e.currentTarget.value || today() })} />

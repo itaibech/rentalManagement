@@ -160,7 +160,7 @@ function DoneTransfers({ rows, name }: { rows: Row[]; name: (id: number) => stri
       <Group justify="space-between" mb="sm"><Title order={4}>העברות שבוצעו</Title><Anchor component={Link} href="/transfers/" size="sm">לכל ההעברות</Anchor></Group>
       <Stack gap="xs">{rows.map((t) => (
         <Group key={t.id} justify="space-between" gap="xs">
-          <Text size="sm"><b>{name(Number(t.from_member))}</b> העביר/ה ל<b>{name(Number(t.to_member))}</b> <Text span fw={600} style={{ fontVariantNumeric: 'tabular-nums' }}>{ils(Number(t.amount))}</Text></Text>
+          <Text size="sm"><b>{name(Number(t.from_member))}</b> העביר/ה {t.caregiver ? <b>לקופת המטפלת</b> : <>ל<b>{name(Number(t.to_member))}</b></>} <Text span fw={600} style={{ fontVariantNumeric: 'tabular-nums' }}>{ils(Number(t.amount))}</Text></Text>
           <Group gap="xs"><Text size="sm" c="dimmed">{t.note ? `${t.note} · ` : ''}הועבר ב-{heDate(String(t.date))}</Text>
             <AttachmentsButton link="transfer_id" id={t.id} label="אסמכתא" /></Group>
         </Group>

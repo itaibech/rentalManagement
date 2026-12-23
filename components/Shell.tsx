@@ -11,7 +11,7 @@ import { supabase } from '@/lib/supabase';
 const sections = [
   { title: 'כסף', links: [['/', 'מי חייב למי'], ['/income/', 'שכר דירה חודשי'], ['/expenses/', 'הוצאות'], ['/transfers/', 'העברות'], ['/caregiver/', 'מטפלת']] },
   { title: 'נכסים', links: [['/apartments/', 'דירות'], ['/contracts/', 'חוזים'], ['/insurance/', 'ביטוח'], ['/tenants/', 'דיירים'], ['/tasks/', 'תזכורות'], ['/files/', 'מסמכים']] },
-  { title: 'הגדרות', links: [['/members/', 'שותפים']] },
+  { title: 'הגדרות', links: [['/members/', 'שותפים'], ['/accounts/', 'חשבונות בנק']] },
 ] as const;
 
 function useSession() {

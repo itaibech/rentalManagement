@@ -3,13 +3,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActionIcon, Alert, Badge, Button, Card, Group, Modal, NumberInput, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core';
 import { AttachmentsButton, deleteRow, PendingFiles, uploadFiles } from '@/components/Attachments';
 import { ConfirmDelete, shortDate } from '@/components/EntityPage';
-import { CAREGIVER_FOR } from '@/components/MonthSummary';
+import { BankDetails, CAREGIVER_FOR, FUND_HOLDER } from '@/components/MonthSummary';
 import { ils, supabase, type Row } from '@/lib/supabase';
 
 // The מטפלת fund: deposits are transfers marked caregiver (they count as paid to לינה),
 // payments to the caregiver come out of it. Every action stays in the log with its proof.
 interface Entry { kind: 'in' | 'out'; id: number; date: string; amount: number; member: number; holder: number; note: string; created: string; balance: number }
-const HOLDER = 'איה';
+const HOLDER = FUND_HOLDER;
 const METHODS = ['העברה בנקאית', 'ביט', 'פייבוקס', 'מזומן'];
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -115,6 +115,7 @@ function FundDialog({ mode, members, onClose }: { mode: 'in' | 'out'; members: R
     <Modal opened onClose={() => onClose(false)} title={<Text fw={600}>{mode === 'out' ? 'תשלום למטפלת' : 'הפקדה לקופת המטפלת'}</Text>}>
       <form onSubmit={(e) => { e.preventDefault(); save(); }}><Stack>
         {mode === 'in' && <Text size="sm" c="dimmed">נחשב כתשלום ל{CAREGIVER_FOR} ב״מי חייב למי״.</Text>}
+        {mode === 'in' && <BankDetails name={HOLDER} />}
         <Select label={mode === 'out' ? 'שולם ע״י' : 'מפקיד/ה'} data={options} value={f.member || null} onChange={(v) => setF({ ...f, member: v ?? '' })} required />
         <NumberInput label="סכום" required prefix="₪ " thousandSeparator decimalScale={2} min={0} inputMode="decimal" value={f.amount} onChange={(v) => setF({ ...f, amount: v === '' ? '' : Number(v) })} />
         <TextInput type="date" label="תאריך" value={f.date} onChange={(e) => setF({ ...f, date: e.currentTarget.value || today() })} />

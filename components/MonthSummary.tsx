@@ -1,6 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
-import { ActionIcon, Alert, Button, Card, FileButton, Group, Modal, NumberInput, SegmentedControl, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core';
+import { ActionIcon, Alert, Button, Card, CopyButton, FileButton, Group, Modal, NumberInput, SegmentedControl, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core';
 import { PASTE_HINT, uploadFiles, usePasteFiles } from '@/components/Attachments';
 import { useMediaQuery } from '@mantine/hooks';
 import { balances, settle, type Expense, type Member, type Rent, type Settlement, type Transfer } from '@/lib/balance';
@@ -33,8 +33,36 @@ export async function recordMonth(month: string): Promise<string> {
 const today = () => new Date().toISOString().slice(0, 10);
 
 // Record one transfer: actual amount (partial allowed), date, method, note and receipt screenshots.
+/** Where to send the money: the recipient's bank details (from שותפים), with copy buttons. */
+export function BankDetails({ id, name }: { id?: number; name?: string }) {
+  const [m, setM] = useState<{ name: string; bank?: Row } | null>(null);
+  useEffect(() => {
+    const q = supabase.from('members').select('id, name');
+    (id ? q.eq('id', id) : q.eq('name', name ?? '')).maybeSingle().then(async ({ data }) => {
+      if (!data) return setM(null);
+      const { data: bank } = await supabase.from('bank_accounts').select('*').eq('member_id', data.id).maybeSingle();
+      setM({ name: String(data.name), bank: (bank ?? undefined) as Row | undefined });
+    });
+  }, [id, name]);
+  if (!m) return null;
+  if (!m.bank) return <Text size="xs" c="dimmed">אין פרטי חשבון ל{m.name}. אפשר להוסיף בעמוד ״חשבונות בנק״.</Text>;
+  const b = m.bank, rows: [string, unknown][] = [['שם', b.holder || m.name], ['בנק', b.bank], ['סניף', b.branch], ['חשבון', b.account]];
+  return (
+    <Card withBorder p="sm" bg="var(--mantine-color-default-hover)">
+      <Text size="sm" fw={600} mb={4}>להעברה לחשבון של {m.name}</Text>
+      {rows.filter(([, v]) => v).map(([label, v]) => (
+        <Group key={label} justify="space-between" gap="xs" wrap="nowrap">
+          <Text size="sm"><Text span c="dimmed" size="sm">{label}: </Text>{String(v)}</Text>
+          <CopyButton value={String(v)}>{({ copied, copy }) => <Button size="compact-xs" variant="subtle" onClick={copy}>{copied ? 'הועתק' : 'העתקה'}</Button>}</CopyButton>
+        </Group>))}
+    </Card>
+  );
+}
+
 /** Money owed to לינה can go to her directly or into the מטפלת fund (still counts as paid to her). */
 export const CAREGIVER_FOR = 'לינה';
+/** Who keeps the מטפלת fund. */
+export const FUND_HOLDER = 'איה';
 
 export function TransferDialog({ s, name, onClose }: { s: Settlement; name: (id: number) => string; onClose: (saved: boolean) => void }) {
   const [f, setF] = useState({ amount: s.amount as number | '', date: today(), method: 'העברה בנקאית', note: '', fund: false });
@@ -62,6 +90,7 @@ export function TransferDialog({ s, name, onClose }: { s: Settlement; name: (id:
           <SegmentedControl fullWidth value={f.fund ? 'fund' : 'direct'} onChange={(v) => setF({ ...f, fund: v === 'fund' })}
             data={[{ value: 'direct', label: `ל${name(s.to)}` }, { value: 'fund', label: 'לקופת המטפלת' }]} />
           {f.fund && <Text size="xs" c="dimmed">נחשב כתשלום ל{name(s.to)}. הכסף נשמר בקופת המטפלת (אצל איה).</Text>}</Stack>}
+        {f.fund ? <BankDetails name={FUND_HOLDER} /> : <BankDetails id={s.to} />}
         <NumberInput label="סכום שהועבר" description={`מתוך ${ils(s.amount)}. סכום נמוך יותר נשמר כתשלום חלקי`} required prefix="₪ " thousandSeparator decimalScale={2} min={0} max={s.amount} inputMode="decimal"
           value={f.amount} onChange={(v) => setF({ ...f, amount: v === '' ? '' : Number(v) })} />
         <TextInput type="date" label="תאריך ההעברה בפועל" value={f.date} onChange={(e) => setF({ ...f, date: e.currentTarget.value || today() })} />

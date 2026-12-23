@@ -16,13 +16,14 @@ const sections = [
 
 function useSession() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
-  const [member, setMember] = useState<boolean | undefined>(undefined);
+  // 'error' = the server didn't answer (outage), which is not the same as "not a partner".
+  const [member, setMember] = useState<boolean | 'error' | undefined>(undefined);
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
     const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
     return () => data.subscription.unsubscribe();
   }, []);
-  useEffect(() => { if (session) supabase.rpc('is_member').then(({ data }) => setMember(data === true)); }, [session]);
+  useEffect(() => { if (session) supabase.rpc('is_member').then(({ data, error }) => setMember(error ? 'error' : data === true)); }, [session]);
   return { session, member };
 }
 
@@ -30,6 +31,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const { session, member } = useSession();
   if (session === undefined || (session && member === undefined)) return <Center h="100vh"><Loader /></Center>;
   if (!session) return <SignIn />;
+  if (member === 'error') return <NoAccess email={session.user.email ?? ''} outage />;
   if (!member) return <NoAccess email={session.user.email ?? ''} />;
   return <Frame email={session.user.email ?? ''}>{children}</Frame>;
 }
@@ -82,13 +84,14 @@ function SignIn() {
   );
 }
 
-function NoAccess({ email }: { email: string }) {
+function NoAccess({ email, outage }: { email: string; outage?: boolean }) {
   return (
     <Center h="100vh" p="md">
       <Paper withBorder p="xl" radius="lg" maw={420}>
         <Stack>
-          <Title order={3}>אין גישה עדיין</Title>
-          <Text>החשבון {email} לא רשום כשותף. בקשו מאיתי להוסיף אותו בעמוד השותפים, ואז היכנסו שוב.</Text>
+          <Title order={3}>{outage ? 'השרת לא זמין כרגע' : 'אין גישה עדיין'}</Title>
+          <Text>{outage ? 'לא הצלחנו לבדוק את ההרשאה כי השרת לא ענה. החשבון שלכם בסדר. נסו שוב בעוד כמה דקות.' : `החשבון ${email} לא רשום כשותף. בקשו מאיתי להוסיף אותו בעמוד השותפים, ואז היכנסו שוב.`}</Text>
+          {outage && <Button onClick={() => location.reload()}>לנסות שוב</Button>}
           <Button variant="light" onClick={() => supabase.auth.signOut()}>יציאה והחלפת חשבון</Button>
         </Stack>
       </Paper>

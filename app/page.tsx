@@ -2,7 +2,8 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Anchor, Badge, Box, Button, Card, Group, Menu, Modal, MultiSelect, NumberInput, Select, SimpleGrid, Skeleton, Stack, Text, TextInput, Title } from '@mantine/core';
-import { shortDate, useLookups } from '@/components/EntityPage';
+import { nameOf, shortDate, useLookups } from '@/components/EntityPage';
+import { expenseLabel, saveSharePayment, useOpenExpenses } from '@/components/ExpenseShares';
 import { AttachmentsButton } from '@/components/Attachments';
 import { recordMonth, TransferDialog } from '@/components/MonthSummary';
 import { balances, settle, transferDue, type Member, type Settlement } from '@/lib/balance';
@@ -170,28 +171,43 @@ function DoneTransfers({ rows, name }: { rows: Row[]; name: (id: number) => stri
 }
 
 // Special payment: someone paid for one or more partners (e.g. Itai paid for Lina). Saved as an expense "הוצאות נוספות".
+type SpecialForm = { description: string; amount: number | ''; paid_by: string | null; for_members: string[]; date: string };
+async function saveSpecial(f: SpecialForm, linked?: Parameters<typeof saveSharePayment>[0]): Promise<string> {
+  if (linked) return saveSharePayment(linked, { member: f.paid_by!, amount: Number(f.amount), date: f.date, method: 'העברה בנקאית', note: f.description }, []);
+  const { error } = await supabase.from('expenses').insert({ date: f.date, description: f.description, amount: f.amount, paid_by: Number(f.paid_by),
+    category: 'הוצאות נוספות', for_members: f.for_members.length ? f.for_members.map(Number) : null });
+  return error?.message ?? '';
+}
+
+// A special payment either stands alone ("X paid for Y", an expense) or is a share of an existing expense
+// (a transfer to whoever paid it, linked to the expense, so no duplicate line).
 function SpecialPayment({ members, onDone }: { members: Row[]; onDone: () => void }) {
+  const blank = { description: '', amount: '' as number | '', paid_by: null as string | null, for_members: [] as string[], date: day(0), expense: null as string | null };
   const [open, setOpen] = useState(false);
-  const [f, setF] = useState<{ description: string; amount: number | ''; paid_by: string | null; for_members: string[]; date: string }>(
-    { description: '', amount: '', paid_by: null, for_members: [], date: day(0) });
+  const [f, setF] = useState(blank);
   const [error, setError] = useState('');
+  const expenses = useOpenExpenses(open);
+  const linked = expenses.find((e) => String(e.id) === f.expense);
   const opts = members.map((m) => ({ value: String(m.id), label: String(m.name) }));
   const save = async () => {
-    const missing = [!f.description && 'על מה התשלום', !f.amount && 'סכום', !f.paid_by && 'מי שילם'].filter(Boolean);
+    const missing = [!linked && !f.description && 'על מה התשלום', !f.amount && 'סכום', !f.paid_by && 'מי שילם'].filter(Boolean);
     if (missing.length) return setError(`חסר למילוי: ${missing.join(', ')}`);
-    const { error: e } = await supabase.from('expenses').insert({ date: f.date, description: f.description, amount: f.amount, paid_by: Number(f.paid_by),
-      category: 'הוצאות נוספות', for_members: f.for_members.length ? f.for_members.map(Number) : null });
-    if (e) return setError(`השמירה נכשלה: ${e.message}`);
-    setOpen(false); setError(''); setF({ description: '', amount: '', paid_by: null, for_members: [], date: day(0) }); onDone();
+    if (linked && Number(f.paid_by) === linked.paid_by) return setError(`${nameOf(members, linked.paid_by)} שילם/ה את ההוצאה עצמה. בחרו מי מחזיר לו/לה.`);
+    const err = await saveSpecial(f, linked);
+    if (err) return setError(err);
+    setOpen(false); setError(''); setF(blank); onDone();
   };
   return <>
     <Button variant="light" onClick={() => setOpen(true)} style={{ alignSelf: 'start' }}>רישום תשלום מיוחד</Button>
     <Modal opened={open} onClose={() => setOpen(false)} title={<Text fw={600}>תשלום מיוחד</Text>}>
       <form onSubmit={(e) => { e.preventDefault(); save(); }}><Stack>
-        <TextInput label="על מה התשלום" required value={f.description} onChange={(e) => setF({ ...f, description: e.currentTarget.value })} />
+        <Select label="על חשבון הוצאה קיימת" description="למשל: לינה מחזירה לעופר את החצי שלה בתיקון. ריק = תשלום חדש" placeholder="תשלום חדש (לא קשור להוצאה)" clearable searchable
+          data={expenses.map((e) => ({ value: String(e.id), label: expenseLabel(e, members) }))} value={f.expense} onChange={(v) => setF({ ...f, expense: v })} />
+        <TextInput label={linked ? 'הערה' : 'על מה התשלום'} required={!linked} placeholder={linked ? 'למשל: מקדמה' : ''} value={f.description} onChange={(e) => setF({ ...f, description: e.currentTarget.value })} />
         <NumberInput label="סכום" required prefix="₪ " thousandSeparator decimalScale={2} min={0} inputMode="decimal" value={f.amount} onChange={(v) => setF({ ...f, amount: v === '' ? '' : Number(v) })} />
-        <Select label="מי שילם" required data={opts} value={f.paid_by} onChange={(v) => setF({ ...f, paid_by: v })} />
-        <MultiSelect label="עבור מי" description="ריק = כל השותפים לפי החלק. אחרת רק מי שנבחר מחזיר בהתחשבנות הבאה" placeholder="כל השותפים" data={opts} value={f.for_members} onChange={(v) => setF({ ...f, for_members: v })} />
+        <Select label={linked ? 'מי מחזיר/ה' : 'מי שילם'} required data={opts} value={f.paid_by} onChange={(v) => setF({ ...f, paid_by: v })} />
+        {linked ? <Text size="sm" c="dimmed">הכסף עובר ל{nameOf(members, linked.paid_by)}, ששילם/ה את ההוצאה, ומוצג בעמודת ״חלוקה ותשלומים״ בדף ההוצאות.</Text>
+          : <MultiSelect label="עבור מי" description="ריק = כל השותפים לפי החלק. אחרת רק מי שנבחר מחזיר בהתחשבנות הבאה" placeholder="כל השותפים" data={opts} value={f.for_members} onChange={(v) => setF({ ...f, for_members: v })} />}
         <TextInput type="date" label="תאריך" value={f.date} onChange={(e) => setF({ ...f, date: e.currentTarget.value || day(0) })} />
         {error && <Alert color="red">{error}</Alert>}
         <Button type="submit">שמירה</Button>

@@ -1,5 +1,5 @@
-import { expect, test } from 'vitest';
-import { balances, settle, transferDue } from './balance';
+import { describe, expect, it, test } from 'vitest';
+import { balances, expenseShares, fractionLabel, settle, transferDue } from './balance';
 
 const members = [
   { id: 1, name: 'איתי', share: 1 / 6 }, { id: 2, name: 'עופר', share: 1 / 6 },
@@ -51,4 +51,26 @@ test('special payment for one partner is owed back by that partner only', () => 
 test('special payment for two partners is split by their shares', () => {
   const b = balances(members, [{ amount: 400, paid_by: 2, for_members: [1, 4] }], [], []);
   expect(b.get(1)).toBe(-100); expect(b.get(4)).toBe(-300); expect(b.get(2)).toBe(400);
+});
+
+describe('expenseShares', () => {
+  const m = [{ id: 1, name: 'איתי', share: 1 / 6 }, { id: 2, name: 'עופר', share: 1 / 6 }, { id: 3, name: 'איה', share: 1 / 6 }, { id: 4, name: 'לינה', share: 0.5 }];
+  it('splits by share and counts direct payments toward the expense', () => {
+    const s = expenseShares({ id: 9, amount: 5546, paid_by: 2 }, m, [{ expense_id: 9, from_member: 4, to_member: 2, amount: 2773 }, { expense_id: 8, from_member: 1, to_member: 2, amount: 50 }]);
+    expect(s.find((x) => x.member === 4)).toMatchObject({ due: 2773, paid: 2773, payer: false });
+    expect(s.find((x) => x.member === 1)).toMatchObject({ due: 924.33, paid: 0 });
+    expect(s.find((x) => x.member === 2)?.payer).toBe(true);
+    expect(fractionLabel(s[3].fraction)).toBe('½');
+    expect(fractionLabel(s[0].fraction)).toBe('⅙');
+  });
+  it('a targeted expense splits only among the chosen partners', () => {
+    expect(expenseShares({ id: 1, amount: 100, paid_by: 1, for_members: [2, 3] }, m, []).map((x) => x.due)).toEqual([50, 50]);
+  });
+});
+
+test('merging a special payment into a transfer keeps every balance the same', () => {
+  const shared = { amount: 5546, paid_by: 2 };
+  const asExpense = balances(members, [shared, { amount: 2773, paid_by: 4, for_members: [2] }], [], []);
+  const asTransfer = balances(members, [shared], [], [{ from_member: 4, to_member: 2, amount: 2773 }]);
+  expect([...asTransfer]).toEqual([...asExpense]);
 });

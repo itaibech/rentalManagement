@@ -44,6 +44,7 @@ interface Props {
   table: string; title: string; description?: string; fields: Field[]; order: string; ascending?: boolean; addLabel?: string;
   emptyText?: string; notice?: ReactNode; onChange?: () => void; rowActions?: (row: Row, reload: () => void) => ReactNode; toolbar?: (reload: () => void) => ReactNode;
   /** Attach files from the add/edit dialog. */ attach?: { link: Link; label: string };
+  /** Extra computed columns after the fields. */ columns?: { label: string; render: (row: Row) => ReactNode }[];
   /** Replace the default table (e.g. group rows). */ render?: (rows: Row[], edit: (r: Row) => void, reload: () => void) => ReactNode; preview?: (values: Partial<Row>, l: Lookups) => ReactNode;
 }
 
@@ -103,7 +104,7 @@ export function EntityPage(p: Props) {
       </Group>
       {p.notice}
       {error && <Alert color="red">{error}</Alert>}
-      {p.render && filtered.length ? p.render(filtered, setEditing, reload) : <DataTable fields={p.fields} rows={rows === null ? null : filtered} lookups={lookups} onEdit={setEditing} onDelete={setDeleting} actions={p.rowActions && ((r) => p.rowActions!(r, reload))}
+      {p.render && filtered.length ? p.render(filtered, setEditing, reload) : <DataTable fields={p.fields} rows={rows === null ? null : filtered} lookups={lookups} onEdit={setEditing} onDelete={setDeleting} columns={p.columns} actions={p.rowActions && ((r) => p.rowActions!(r, reload))}
         empty={rows?.length ? 'אין תוצאות לחיפוש הזה.' : p.emptyText ?? 'עדיין אין כאן כלום. לחצו על הכפתור למעלה כדי להוסיף.'} />}
       {editing && <EditModal {...p} lookups={lookups} row={editing} onDelete={(r) => { setEditing(null); setDeleting(r); }} onClose={(changed) => { setEditing(null); if (changed) { reload(); p.onChange?.(); } }} />}
       {deleting && <ConfirmDelete what="השורה" note={ROW_NOTE} details={<RowSummary fields={p.fields} row={deleting} lookups={lookups} />} onConfirm={() => deleteRow(p.table, deleting.id)}
@@ -121,7 +122,7 @@ function RowSummary({ fields, row, lookups }: { fields: Field[]; row: Row; looku
 
 const alignEnd = (f: Field) => (f.type === 'money' || f.type === 'number' || f.type === 'percent' ? 'end' : undefined);
 
-interface TableProps { fields: Field[]; rows: Row[] | null; lookups: Lookups; onEdit: (r: Row) => void; onDelete: (r: Row) => void; empty: string; actions?: (r: Row) => ReactNode }
+interface TableProps { fields: Field[]; rows: Row[] | null; lookups: Lookups; onEdit: (r: Row) => void; onDelete: (r: Row) => void; empty: string; columns?: Props['columns']; actions?: (r: Row) => ReactNode }
 
 function DataTable(t: TableProps) {
   const mobile = useMediaQuery('(max-width: 48em)');
@@ -135,16 +136,17 @@ const totalOf = (rows: Row[], f: Field) => ils(rows.reduce((s, r) => s + Number(
 // Buttons inside a clickable row must not also open the editor.
 const stop = (node: ReactNode) => <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>{node}</div>;
 
-function WideTable({ fields, rows, lookups, onEdit, onDelete, actions }: TableProps & { rows: Row[] }) {
+function WideTable({ fields, rows, lookups, onEdit, onDelete, actions, columns = [] }: TableProps & { rows: Row[] }) {
   const shown = fields.filter((f) => !f.hideInTable);
   return (
     <ScrollArea>
       <Table striped highlightOnHover stickyHeader miw={640}>
-        <Table.Thead><Table.Tr>{shown.map((f) => <Table.Th key={f.key} ta={alignEnd(f)}>{f.label}</Table.Th>)}{actions && <Table.Th />}<Table.Th w={40} /></Table.Tr></Table.Thead>
+        <Table.Thead><Table.Tr>{shown.map((f) => <Table.Th key={f.key} ta={alignEnd(f)}>{f.label}</Table.Th>)}{columns.map((c) => <Table.Th key={c.label}>{c.label}</Table.Th>)}{actions && <Table.Th />}<Table.Th w={40} /></Table.Tr></Table.Thead>
         <Table.Tbody>
           {rows.map((r) => (
             <Table.Tr key={r.id} tabIndex={0} onClick={() => onEdit(r)} onKeyDown={(e) => e.key === 'Enter' && onEdit(r)} style={{ cursor: 'pointer' }}>
               {shown.map((f) => <Table.Td key={f.key} ta={alignEnd(f)}>{display(f, r[f.key], lookups)}</Table.Td>)}
+              {columns.map((c) => <Table.Td key={c.label}>{stop(c.render(r))}</Table.Td>)}
               {actions && <Table.Td>{stop(actions(r))}</Table.Td>}
               <Table.Td>{stop(<ActionIcon color="red" variant="subtle" aria-label="מחיקה" title="מחיקה" onClick={() => onDelete(r)}>✕</ActionIcon>)}</Table.Td>
             </Table.Tr>
@@ -153,7 +155,7 @@ function WideTable({ fields, rows, lookups, onEdit, onDelete, actions }: TablePr
         {shown.some(hasTotal) && (
           <Table.Tfoot><Table.Tr>{shown.map((f, i) => (
             <Table.Th key={f.key} ta={alignEnd(f)}>{hasTotal(f) ? totalOf(rows, f) : i === 0 ? `סה״כ (${rows.length})` : ''}</Table.Th>
-          ))}{actions && <Table.Th />}<Table.Th /></Table.Tr></Table.Tfoot>
+          ))}{columns.map((c) => <Table.Th key={c.label} />)}{actions && <Table.Th />}<Table.Th /></Table.Tr></Table.Tfoot>
         )}
       </Table>
     </ScrollArea>
@@ -161,7 +163,7 @@ function WideTable({ fields, rows, lookups, onEdit, onDelete, actions }: TablePr
 }
 
 // Phones: one card per row, label beside value, nothing scrolls sideways.
-function CardList({ fields, rows, lookups, onEdit, onDelete, actions }: TableProps & { rows: Row[] }) {
+function CardList({ fields, rows, lookups, onEdit, onDelete, actions, columns = [] }: TableProps & { rows: Row[] }) {
   const [title, ...rest] = fields.filter((f) => !f.hideInTable);
   const money = fields.filter((f) => hasTotal(f) && !f.hideInTable);
   return (
@@ -175,6 +177,7 @@ function CardList({ fields, rows, lookups, onEdit, onDelete, actions }: TablePro
               <Text size="sm" ta="end" style={{ overflowWrap: 'anywhere', fontVariantNumeric: 'tabular-nums' }}>{display(f, r[f.key], lookups)}</Text>
             </Group>
           ))}
+          {columns.map((c) => <Box key={c.label} py={2}><Text size="sm" c="dimmed">{c.label}</Text>{stop(c.render(r))}</Box>)}
           <Group mt="xs" justify="space-between">{actions ? stop(actions(r)) : <span />}{stop(<ActionIcon color="red" variant="subtle" aria-label="מחיקה" title="מחיקה" onClick={() => onDelete(r)}>✕</ActionIcon>)}</Group>
         </Paper>
       ))}
